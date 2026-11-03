@@ -1,0 +1,48 @@
+# Concepts notes viewer
+
+Upload a `.concepts` file (Android/Windows) and read it in the browser as sharp vector strokes.
+iPad `.concept` files are rejected.
+
+Live, tailnet only: <https://server.mole-tint.ts.net:8449/>
+
+Runs on `server` from `~/Serving/concepts-viewer`. Notes live in `data/` there, which isn't in the backup
+config; uploaded files are converted, so keep your originals. Uploading a file again updates the note and keeps its link.
+
+## Deploy
+
+    rsync -a --delete --exclude data --exclude __pycache__ ./ server:Serving/concepts-viewer/
+    ssh server 'cd ~/Serving/concepts-viewer && docker compose up -d --build'
+
+Tailscale Serve was set once, and persists:
+
+    tailscale serve --bg --https=8449 http://127.0.0.1:8769
+
+## How the file is read
+
+`app/concepts.py` holds what was worked out from real files:
+
+- A `.concepts` file is a ZIP. `tree.pack` is MessagePack and `resources/` holds pasted images.
+- Stroke points are 16 bytes each, with x and y first. The y axis points up.
+- Images sit centred on the translation of their transform.
+- A stroke's stored width already includes any resizing. Don't scale it by the transform.
+- Brush field 4 is the smoothness setting. At 0 the app curves through point midpoints, which the viewer copies.
+  Higher settings are approximated by `smooth()`, fitted to the user's straight underlines.
+- A stroke with no pen-dynamics value (`d[4]` is null) is a snapped line or shape: exact corners, no curving.
+- Tool 6 is the dotted line. Dot spacing is a visual guess, `DOT_SPACING`.
+
+Unknown item types are counted, not fatal; the viewer tells the reader how many it couldn't show.
+Airbrush softness and brush textures aren't reproduced. See-through strokes draw as a flat wash under the writing.
+
+## Viewer features
+
+- **Sections**: headings are found in the browser from underlines of the same colour and larger writing, so any file works.
+- **Focus**: show, hide or solo each ink colour and the pasted images.
+- **Time machine**: replays strokes by timestamp, with the camera following the pen.
+- **Edit**: pen, marker, select, move, resize, rotate, recolour, duplicate, delete, undo and redo.
+- **Minimap, dark paper, full screen, picture export, links to a view, keyboard shortcuts** (press `?`).
+
+Edits are stored in `edits.json` beside the note, as a transform per stroke or image plus hidden items, colour changes and
+new ink. The note's data isn't rewritten and the Concepts file is never touched. Edits refer to stroke positions, so they
+carry over only when an upload has the same drawing data; a changed file clears them.
+
+Each note keeps the uploaded file as `source.concepts`. Bump `FORMAT` in `concepts.py` and stored notes rebuild on start.

@@ -1,0 +1,19 @@
+name: concepts-viewer
+services:
+  viewer:
+    build: .
+    container_name: concepts-viewer
+    restart: unless-stopped
+    # Loopback only. Tailscale Serve publishes it to the tailnet on port 8449.
+    ports:
+      - "127.0.0.1:8769:8000"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
