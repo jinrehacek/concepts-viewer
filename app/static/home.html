@@ -6,6 +6,8 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0c0e11">
 <title>Notes</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
   :root { --void: #0c0e11; --lit: #131820; --surface: #161b22; --edge: #1f252d; --edge-strong: #313a45; --ink: #e9ecef; --ink-dim: #9aa3ad;
     --ink-faint: #808a95; --signal: #f2b24a; --danger: #ff8f7a; --ease: cubic-bezier(.22, 1, .36, 1);
@@ -48,13 +50,13 @@
   <h1>Your <span class="hl">notes</span></h1>
   <button id="drop" type="button">
     <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3.5M6 7.2 10 3.2l4 4M3.5 13v3.3h13V13"/></svg>
-    <span id="label">Upload a .concepts file</span>
+    <span id="label">Upload .concepts files</span>
   </button>
   <!-- No accept filter: Android greys out file types it doesn't recognise, and .concepts is one of them. -->
-  <input id="file" type="file" hidden>
+  <input id="file" type="file" multiple hidden>
   <p id="msg" role="status"></p>
   <ul id="list" hidden></ul>
-  <p id="empty" hidden>Nothing here yet. Upload a file exported from Concepts and it opens straight away.</p>
+  <p id="empty" hidden>Nothing here yet. Upload files exported from Concepts. A single file opens straight away.</p>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -90,30 +92,49 @@ async function remove(row) {
   refresh();
 }
 
-function upload(file) {
-  if (!file) return;
-  const button = $('drop'), label = $('label'), original = label.textContent, xhr = new XMLHttpRequest();
+function send(file, onprogress) {
+  return new Promise(resolve => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/notes');
+    xhr.setRequestHeader('X-Concepts-Action', '1');
+    xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onprogress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let body = {};
+      try { body = JSON.parse(xhr.responseText); } catch {}
+      resolve(xhr.status === 201 ? { url: body.url } : { error: body.error || 'The upload failed.' });
+    };
+    xhr.onerror = () => resolve({ error: 'The upload failed. Check that Tailscale is connected.' });
+    xhr.send(file);
+  });
+}
+
+// One at a time: the server builds notes one by one anyway, and a long batch shows steady progress.
+async function upload(files) {
+  files = [...files];
+  if (!files.length) return;
+  const button = $('drop'), label = $('label'), original = label.textContent, failed = [];
+  let last;
   button.disabled = true; say('');
-  xhr.open('POST', '/api/notes');
-  xhr.setRequestHeader('X-Concepts-Action', '1');
-  xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
-  xhr.upload.onprogress = e => { if (e.lengthComputable) label.textContent = e.loaded < e.total ? `Uploading… ${Math.round(e.loaded / e.total * 100)}%` : 'Reading your strokes…'; };
-  const done = () => { button.disabled = false; label.textContent = original; $('file').value = ''; };
-  xhr.onload = () => {
-    let body = {};
-    try { body = JSON.parse(xhr.responseText); } catch {}
-    if (xhr.status === 201) return location.assign(body.url);
-    done(); say(body.error || 'The upload failed. Try again.', true);
-  };
-  xhr.onerror = () => { done(); say('The upload failed. Check that Tailscale is connected and try again.', true); };
-  xhr.send(file);
+  for (const [i, file] of files.entries()) {
+    const prefix = files.length > 1 ? `${i + 1} of ${files.length} · ${file.name} · ` : '';
+    label.textContent = `${prefix}Uploading…`;
+    last = await send(file, f => { label.textContent = f < 1 ? `${prefix}Uploading… ${Math.round(f * 100)}%` : `${prefix}Reading your strokes…`; });
+    if (last.error) failed.push(`${file.name}: ${last.error}`);
+  }
+  if (files.length === 1 && last.url) return location.assign(last.url);
+  button.disabled = false; label.textContent = original; $('file').value = '';
+  const ok = files.length - failed.length;
+  if (failed.length) say(`${ok ? `Added ${plural(ok, 'note')}. ` : ''}${plural(failed.length, 'file')} failed. ${failed.join(' ')}`, true);
+  else say(`Added ${plural(ok, 'note')}.`);
+  refresh();
 }
 
 $('drop').onclick = () => $('file').click();
-$('file').onchange = e => upload(e.target.files[0]);
+$('file').onchange = e => upload(e.target.files);
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('over'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over'); });
-addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('over'); upload(e.dataTransfer.files[0]); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('over'); upload(e.dataTransfer.files); });
 refresh();
 </script>
 </body>

@@ -1,6 +1,6 @@
 # Concepts notes viewer
 
-Upload a `.concepts` file (Android/Windows) and read it in the browser as sharp vector strokes.
+Upload `.concepts` files (Android/Windows), one or many at once, and read them in the browser as sharp vector strokes.
 iPad `.concept` files are rejected.
 
 Live, tailnet only: <https://server.mole-tint.ts.net:8449/>
@@ -24,6 +24,8 @@ Tailscale Serve was set once, and persists:
 - A `.concepts` file is a ZIP. `tree.pack` is MessagePack and `resources/` holds pasted images.
 - Stroke points are 16 bytes each, with x and y first. The y axis points up.
 - Images sit centred on the translation of their transform.
+- A placed PDF page is an image item whose resource is a `.pdf`: field 3 is the 0-based page number and field 4 the size.
+  Each page is rendered to a JPEG at upload with pypdfium2, sized to how large it sits on the canvas (800–2048 px).
 - A stroke's stored width already includes any resizing. Don't scale it by the transform.
 - Brush field 4 is the smoothness setting. At 0 the app curves through point midpoints, which the viewer copies.
   Higher settings are approximated by `smooth()`, fitted to the user's straight underlines.
@@ -31,7 +33,7 @@ Tailscale Serve was set once, and persists:
 - Tool 6 is the dotted line. Dot spacing is a visual guess, `DOT_SPACING`.
 
 Unknown item types are counted, not fatal; the viewer tells the reader how many it couldn't show.
-Airbrush softness and brush textures aren't reproduced. See-through strokes draw as a flat wash under the writing.
+Airbrush softness and brush textures aren't reproduced. See-through strokes and the highlighter brush (`HIGHLIGHTER`, stored opaque) draw as a flat wash under the writing; on dark paper the wash is darkened so light writing stays readable.
 
 ## Viewer features
 

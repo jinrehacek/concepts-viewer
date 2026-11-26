@@ -77,7 +77,7 @@ def clean_edits(edits):
     clean['hidden'] = sorted({int(x) for x in edits.get('hidden', [])})
     clean['hiddenImages'] = sorted({int(x) for x in edits.get('hiddenImages', [])})
     clean['colors'] = {str(int(k)): int(v) & 0xFFFFFFFF for k, v in edits.get('colors', {}).items()}
-    clean['ink'] = [dict(p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), t=float(i.get('t', 0)))
+    clean['ink'] = [dict(p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
                     for i in edits.get('ink', [])]
     return clean
 
@@ -145,6 +145,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path == '/':
             return self.page('home.html')
+        if path in ('/favicon.svg', '/apple-touch-icon.png'):
+            return self.file(f'{STATIC}{path}')
         if path == '/healthz':
             return self.json(200, dict(ok=True))
         if path == '/api/notes':

@@ -1,16 +1,21 @@
 """Read Concepts .concepts files (Android/Windows) and export them for the web viewer."""
-import gzip, hashlib, json, math, os, re, struct, zipfile
+import gzip, hashlib, io, json, math, os, re, struct, uuid, zipfile
 from array import array
 
 import msgpack
+import pypdfium2 as pdfium
 from msgpack import ExtType
 
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 IMAGE_TYPES = {'png', 'jpg', 'jpeg', 'webp', 'gif'}
-FORMAT = 2  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
+FORMAT = 4  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
 DOTTED_TOOL = 6
+# The highlighter brush. Its strokes are stored opaque, but the app draws them under the writing.
+HIGHLIGHTER = bytes.fromhex('a3ace4327d154464823c4294e38155a2')
 DOT_SPACING = 2.4  # centre to centre, in stroke widths
 MAX_MEMBER = 4 * 2**30
+PDF_MAX_PX = 2048  # longest side of a rendered PDF page; bounds GPU memory on phones
+PDF_MIN_PX = 800
 UNPACK = dict(raw=False, strict_map_key=False, max_bin_len=2**31 - 1, max_str_len=2**31 - 1,
               max_array_len=2**31 - 1, max_map_len=2**31 - 1, max_ext_len=2**31 - 1)
 
@@ -84,13 +89,14 @@ def smooth(pts, amount):
 class Note:
     def __init__(self):
         self.strokes, self.images = [], []
-        self.skipped = self.pdf_pages = self.hidden_layers = 0
+        self.skipped = self.pdf_missing = self.hidden_layers = 0
 
     def add_stroke(self, d, parent, opacity):
         head = d[1]
         brush = head[1][1]
-        rgba, width, smoothness, tool = (0, 0, 0, 1), 1.0, 0.0, None
+        rgba, width, smoothness, tool, wash = (0, 0, 0, 1), 1.0, 0.0, None, False
         if isinstance(brush, list) and len(brush) >= 4:
+            wash = isinstance(brush[2], ExtType) and brush[2].data == HIGHLIGHTER
             # The stored width already includes any resizing, so the transform must not scale it again.
             width = brush[3] if isinstance(brush[3], (int, float)) else width
             if len(brush) > 4 and isinstance(brush[4], (int, float)):
@@ -118,24 +124,31 @@ class Note:
             pts = smooth(pts, smoothness)
         if d[5] is True and len(pts) > 2:
             pts.append(pts[0])
-        self.strokes.append(dict(pts=pts, width=width, straight=straight, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
+        self.strokes.append(dict(pts=pts, width=width, straight=straight, wash=wash, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
                                  rgba=(*rgba[:3], rgba[3] * opacity), time=head_time(head)))
 
     def add_image(self, body, parent, names):
         rid = uuid_text(body[2])
         member = next((n for n in names if re.fullmatch(rf'resources/{rid}\.\w+', n)), None)
         ext = member.rsplit('.', 1)[1].lower() if member else ''
+        page = None
         if ext == 'pdf':
-            self.pdf_pages += 1
-            return
-        if ext not in IMAGE_TYPES:
+            # A placed PDF page: body[3] is the 0-based page number and body[4] the size. It renders as a JPEG at export.
+            page, size, uv = body[3], body[4], [0.0, 0.0, 1.0, 1.0]
+            if not isinstance(page, int):
+                self.pdf_missing += 1
+                return
+            name = f'{uuid.uuid5(uuid.NAMESPACE_URL, f"{rid}/{page}")}.jpg'
+        elif ext in IMAGE_TYPES:
+            size, uv, name = body[3], list(struct.unpack('<4f', body[4].data)), f'{rid}.{ext}'
+        else:
             self.skipped += 1
             return
-        w, h = struct.unpack('<2f', body[3].data)
+        w, h = struct.unpack('<2f', size.data)
         a, b, c, e, tx, ty = compose(parent, head_matrix(body[1]))
-        # Images are anchored at their centre.
+        # Images and PDF pages are anchored at their centre.
         quad = [(a * x + c * y + tx, -(b * x + e * y + ty)) for x, y in ((-w / 2, h / 2), (w / 2, h / 2), (w / 2, -h / 2), (-w / 2, -h / 2))]
-        self.images.append(dict(member=member, name=f'{rid}.{ext}', quad=quad, uv=list(struct.unpack('<4f', body[4].data)), time=head_time(body[1])))
+        self.images.append(dict(member=member, page=page, name=name, quad=quad, uv=uv, time=head_time(body[1])))
 
     def walk(self, items, parent, opacity, names):
         for it in items:
@@ -204,9 +217,32 @@ def load(path):
             note.walk(items, affine(info[4]), opacity, names)
         except (IndexError, TypeError):
             note.skipped += 1
-    if not note.strokes and not note.images:
+    if not note.strokes and not note.images and not note.pdf_missing:
         raise ConceptsError('No strokes or images were found in this file.')
     return z, note
+
+
+def render_page(z, docs, im, dest):
+    """Rasterise one placed PDF page to dest. Returns False when the page can't be read."""
+    if os.path.exists(dest):  # the same page placed twice
+        return True
+    try:
+        if im['member'] not in docs:
+            docs[im['member']] = pdfium.PdfDocument(read_member(z, im['member']))
+        doc = docs[im['member']]
+        if not 0 <= im['page'] < len(doc):
+            return False
+        pg = doc[im['page']]
+        xs = [p[0] for p in im['quad']]
+        ys = [p[1] for p in im['quad']]
+        # Size from how large the page sits on the canvas, so small thumbnails stay cheap.
+        target = min(PDF_MAX_PX, max(PDF_MIN_PX, max(max(xs) - min(xs), max(ys) - min(ys))))
+        pw, ph = pg.get_size()
+        img = pg.render(scale=target / max(pw, ph), fill_color=(255, 255, 255, 255)).to_pil().convert('RGB')
+        img.save(dest, 'JPEG', quality=85, optimize=True)
+        return True
+    except (pdfium.PdfiumError, ConceptsError, OSError, ValueError, KeyError):
+        return False
 
 
 def export(path, title, out):
@@ -228,7 +264,7 @@ def export(path, title, out):
     os.makedirs(f'{out}/images')
     known = [s['time'] for s in note.strokes if s['time']] + [im['time'] for im in note.images if im['time']]
     t0 = min(known) if known else 0
-    widths, colors, counts, straight, dashes, times, pts = (array('f'), array('I'), array('I'), array('I'), array('f'), array('f'), array('f'))
+    widths, colors, counts, flags, dashes, times, pts = (array('f'), array('I'), array('I'), array('I'), array('f'), array('f'), array('f'))
     x0 = y0 = math.inf
     x1 = y1 = -math.inf
     for s in note.strokes:
@@ -236,21 +272,28 @@ def export(path, title, out):
         widths.append(s['width'])
         colors.append(r | g << 8 | b << 16 | a << 24)
         counts.append(len(s['pts']))
-        straight.append(1 if s['straight'] else 0)
+        flags.append((1 if s['straight'] else 0) | (2 if s['wash'] else 0))
         dashes.append(s['dash'])
         times.append((s['time'] or t0) - t0)
         for x, y in s['pts']:
             pts.extend((x, y))
             x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
     images = []
+    pdfs, pdf_pages = {}, 0
     for im in note.images:
-        with open(f'{out}/images/{im["name"]}', 'wb') as f:
-            f.write(read_member(z, im['member']))
+        if im['page'] is None:
+            with open(f'{out}/images/{im["name"]}', 'wb') as f:
+                f.write(read_member(z, im['member']))
+        elif not render_page(z, pdfs, im, f'{out}/images/{im["name"]}'):
+            note.pdf_missing += 1
+            continue
+        else:
+            pdf_pages += 1
         for x, y in im['quad']:
             x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
         images.append(dict(src=f'images/{im["name"]}', quad=[[round(v, 2) for v in p] for p in im['quad']], uv=im['uv'], t=(im['time'] or t0) - t0))
 
-    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, straight, dashes, times, pts))
+    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts))
     with open(f'{out}/notes.bin', 'wb') as f:
         f.write(blob)
     with open(f'{out}/notes.bin.gz', 'wb') as f:
@@ -258,7 +301,7 @@ def export(path, title, out):
     manifest = dict(format=FORMAT, id=ident, title=title, bg=bg, bounds=[x0, y0, x1, y1], images=images, t0=t0,
                     fingerprint=hashlib.sha256(read_member(z, 'tree.pack')).hexdigest(), modified=meta.get('modificationTime'),
                     stats=dict(strokes=len(note.strokes), points=len(pts) // 2, images=len(images),
-                               skipped=note.skipped, pdfPages=note.pdf_pages, hiddenLayers=note.hidden_layers))
+                               skipped=note.skipped, pdfPages=pdf_pages, pdfMissing=note.pdf_missing, hiddenLayers=note.hidden_layers))
     with open(f'{out}/notes.json', 'w') as f:
         json.dump(manifest, f, separators=(',', ':'))
     return ident
