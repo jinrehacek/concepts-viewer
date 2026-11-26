@@ -419,9 +419,12 @@ void main() {
   vec2 t = L > 1e-4 ? d / L : vec2(1, 0), n = vec2(-t.y, t.x);
   vec2 p = (corner.x < 0. ? a : b) + t * corner.x * R + n * corner.y * R;
   vec3 c = col.rgb;
-  if (uDark > .5) { float l = dot(c, vec3(.3, .59, .11)); c = l < .3 ? vec3(.91, .92, .93) : mix(c, vec3(1), .18); }
-  // On dark paper a bright wash would swallow the light writing on it, so it sinks towards the paper.
-  if (uDark > .5 && uWash > .5) c = mix(uPaper, c, .4);
+  if (uDark > .5) {
+    float l = dot(c, vec3(.3, .59, .11));
+    if (uWash < .5) c = l < .3 ? vec3(.91, .92, .93) : mix(c, vec3(1), .18);
+    // A bright wash would swallow the light writing on it, so it sinks towards the paper as a deep, saturated tone.
+    else { c = mix(uPaper, l < .3 ? vec3(.91, .92, .93) : c, .3); c = clamp(mix(vec3(dot(c, vec3(.3, .59, .11))), c, 1.6), 0., 1.); }
+  }
   // Fade towards the paper rather than with alpha, because overlapping segments would show through.
   c = mix(uPaper, c, vis * (sel ? .6 : 1.));
   vP = p; vA = a; vB = b; vR = r; vCol = vec4(c, col.a * fade);
