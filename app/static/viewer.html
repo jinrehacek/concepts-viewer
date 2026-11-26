@@ -551,9 +551,17 @@ let uTime = 1e9;
 const vis = new Float32Array(MAX_PAL).fill(1);
 let imageAlpha = 1, editing = false, tool = 'select';
 let selS = [], selI = [], selBox = null, drag = null; // drag: live transform of the selection
+// "Show everything" frames the writing, not a lone speck far away from it. A stroke counts only when
+// there is other writing near it: at least NEAR_MIN strokes within its cell and the eight around it.
+const NEAR_CELL = 512, NEAR_MIN = 10;
 const measureAll = () => {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let s = 0; s < strokeCount(); s++) { if (hidden.has(s)) continue; x0 = Math.min(x0, boxes[4 * s]); y0 = Math.min(y0, boxes[4 * s + 1]); x1 = Math.max(x1, boxes[4 * s + 2]); y1 = Math.max(y1, boxes[4 * s + 3]); }
+  const cell = s => [Math.floor((boxes[4 * s] + boxes[4 * s + 2]) / 2 / NEAR_CELL), Math.floor((boxes[4 * s + 1] + boxes[4 * s + 3]) / 2 / NEAR_CELL)];
+  const count = new Map(), live = [];
+  for (let s = 0; s < strokeCount(); s++) { if (hidden.has(s)) continue; live.push(s); const k = cell(s).join(); count.set(k, (count.get(k) || 0) + 1); }
+  const crowded = s => { const [i, j] = cell(s); let n = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) n += count.get(`${i + a},${j + b}`) || 0; return n >= NEAR_MIN; };
+  const kept = live.length >= NEAR_MIN ? live.filter(crowded) : live;
+  for (const s of kept.length ? kept : live) { x0 = Math.min(x0, boxes[4 * s]); y0 = Math.min(y0, boxes[4 * s + 1]); x1 = Math.max(x1, boxes[4 * s + 2]); y1 = Math.max(y1, boxes[4 * s + 3]); }
   images.forEach((im, i) => { if (hiddenImages.has(i)) return; x0 = Math.min(x0, im.x0); y0 = Math.min(y0, im.y0); x1 = Math.max(x1, im.x1); y1 = Math.max(y1, im.y1); });
   if (x0 < x1) bounds = [x0, y0, x1, y1];
 };
