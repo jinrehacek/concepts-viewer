@@ -8,8 +8,13 @@ from msgpack import ExtType
 
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 IMAGE_TYPES = {'png', 'jpg', 'jpeg', 'webp', 'gif'}
-FORMAT = 4  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
+FORMAT = 5  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
 DOTTED_TOOL = 6
+# Pen pressure widens or thins a stroke within this range of its stored width. The stored width is what the
+# app shows at typical pressure, so the range stays narrow. Speed never changes the width.
+PRESSURE_MIN, PRESSURE_MAX = 0.8, 1.2
+PRESSURE_GAIN = 0.7  # width change per unit of pressure, around a typical pressure of PRESSURE_MID
+PRESSURE_MID = 0.29
 # The highlighter brush. Its strokes are stored opaque, but the app draws them under the writing.
 HIGHLIGHTER = bytes.fromhex('a3ace4327d154464823c4294e38155a2')
 DOT_SPACING = 2.4  # centre to centre, in stroke widths
@@ -112,19 +117,26 @@ class Note:
                 rgba = (*rgba[:3], rgba[3] * alpha)
         a, b, c, e, tx, ty = compose(parent, head_matrix(head))
         buf = d[17]
-        pts = []
+        pts, press = [], []
         for i in range(len(buf) // 16):
-            x, y = struct.unpack_from('<2f', buf, i * 16)
+            # Each point is x, y, then four uint16: speed, pressure, and two pen-angle values.
+            x, y, _, pressure = struct.unpack_from('<2f2H', buf, i * 16)
             pts.append((a * x + c * y + tx, -(b * x + e * y + ty)))  # the file's y axis points up
+            press.append(pressure / 65535)
         if not pts:
             return
         # Lines and shapes snapped by the app have no pen-dynamics value and are exact corner points.
         straight = d[4] is None
         if not straight and smoothness > 0:
             pts = smooth(pts, smoothness)
+        if straight or wash or tool == DOTTED_TOOL:
+            scale = [1.0] * len(pts)
+        else:
+            scale = [min(PRESSURE_MAX, max(PRESSURE_MIN, 1 + PRESSURE_GAIN * (p - PRESSURE_MID))) for p in press]
         if d[5] is True and len(pts) > 2:
             pts.append(pts[0])
-        self.strokes.append(dict(pts=pts, width=width, straight=straight, wash=wash, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
+            scale.append(scale[0])
+        self.strokes.append(dict(pts=pts, scale=scale, width=width, straight=straight, wash=wash, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
                                  rgba=(*rgba[:3], rgba[3] * opacity), time=head_time(head)))
 
     def add_image(self, body, parent, names):
@@ -264,7 +276,7 @@ def export(path, title, out):
     os.makedirs(f'{out}/images')
     known = [s['time'] for s in note.strokes if s['time']] + [im['time'] for im in note.images if im['time']]
     t0 = min(known) if known else 0
-    widths, colors, counts, flags, dashes, times, pts = (array('f'), array('I'), array('I'), array('I'), array('f'), array('f'), array('f'))
+    widths, colors, counts, flags, dashes, times, pts, scales = (array('f'), array('I'), array('I'), array('I'), array('f'), array('f'), array('f'), array('B'))
     x0 = y0 = math.inf
     x1 = y1 = -math.inf
     for s in note.strokes:
@@ -275,6 +287,7 @@ def export(path, title, out):
         flags.append((1 if s['straight'] else 0) | (2 if s['wash'] else 0))
         dashes.append(s['dash'])
         times.append((s['time'] or t0) - t0)
+        scales.extend(round(v * 128) for v in s['scale'])  # width factor per point, 128 = 1
         for x, y in s['pts']:
             pts.extend((x, y))
             x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
@@ -293,7 +306,7 @@ def export(path, title, out):
             x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
         images.append(dict(src=f'images/{im["name"]}', quad=[[round(v, 2) for v in p] for p in im['quad']], uv=im['uv'], t=(im['time'] or t0) - t0))
 
-    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts))
+    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts, scales))
     with open(f'{out}/notes.bin', 'wb') as f:
         f.write(blob)
     with open(f'{out}/notes.bin.gz', 'wb') as f:

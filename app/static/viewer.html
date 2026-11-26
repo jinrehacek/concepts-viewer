@@ -219,6 +219,10 @@ const widths = fileArray(Float32Array, 0), colors = fileArray(Uint32Array, 1), c
 const straight = fileArray(Uint32Array, 3), dashes = fileArray(Float32Array, 4), times = fileArray(Float32Array, 5);
 let P = new Float32Array(nPts0 * 2 + 200000), nPts = nPts0;
 P.set(new Float32Array(buf, 8 + 24 * N0, 2 * nPts0));
+// Width factor per point from pen pressure, 128 = the stroke's own width. Boxes leave room for the widest.
+const PRESSURE_ROOM = 1.25;
+let Q = new Uint8Array(P.length / 2).fill(128);
+Q.set(new Uint8Array(buf, 8 + 24 * N0 + 8 * nPts0, nPts0));
 const offsets = [];
 for (let s = 0, o = 0; s < N0; o += counts[s++]) offsets[s] = o;
 const strokeCount = () => counts.length;
@@ -242,17 +246,19 @@ for (const [k, v] of Object.entries(edits.strokes || {})) {
 }
 for (const [k, v] of Object.entries(edits.colors || {})) if (+k < N0) colors[+k] = v;
 const recolored = new Set(Object.keys(edits.colors || {}).map(Number));
-const addPoints = pts => {
+const addPoints = (pts, scale) => {
   const n = pts.length / 2;
   if (2 * (nPts + n) > P.length) { const q = new Float32Array(P.length * 2 + pts.length); q.set(P); P = q; }
+  if (nPts + n > Q.length) { const q = new Uint8Array(P.length / 2).fill(128); q.set(Q); Q = q; }
+  if (scale) Q.set(scale, nPts); else Q.fill(128, nPts, nPts + n);
   P.set(pts, 2 * nPts);
   const o = nPts; nPts += n;
   return o;
 };
 const STRAIGHT = 1, WASH = 2;
 const washOf = s => straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0;
-const addRecord = (pts, width, color, flags, dash, t) => {
-  offsets.push(addPoints(pts)); counts.push(pts.length / 2); widths.push(width); colors.push(color); straight.push(+flags); dashes.push(dash); times.push(t);
+const addRecord = (pts, width, color, flags, dash, t, scale) => {
+  offsets.push(addPoints(pts, scale)); counts.push(pts.length / 2); widths.push(width); colors.push(color); straight.push(+flags); dashes.push(dash); times.push(t);
   return strokeCount() - 1;
 };
 for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t);
@@ -261,14 +267,31 @@ for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) |
 const lastWrite = () => times.reduce((a, b) => Math.max(a, b), 0);
 const byTime = times.map((_, s) => s).sort((a, b) => times[a] - times[b] || a - b);
 const rank = []; byTime.forEach((s, r) => { rank[s] = r; });
-const paletteKeys = [], paletteTotal = [];
-const paletteOf = c => {
-  const key = c & 0xffffff;
-  let i = paletteKeys.indexOf(key);
-  if (i < 0) { if (paletteKeys.length < MAX_PAL) { paletteKeys.push(key); paletteTotal.push(0); i = paletteKeys.length - 1; } else i = MAX_PAL - 1; }
+// Colours with the same name share one entry, so black and almost-black are one ink.
+// Highlights stay apart from pen ink of the same colour.
+const colorName = key => {
+  const r = key & 255, g = key >> 8 & 255, b = key >> 16 & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (d < 28) return mx < 70 ? 'Black' : mx > 225 ? 'White' : 'Grey';
+  const hue = (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+  return hue < 45 || hue >= 355 ? 'Orange' : hue < 70 ? 'Yellow' : hue < 170 ? 'Green' : hue < 200 ? 'Teal' : hue < 260 ? 'Blue' : hue < 310 ? 'Purple' : 'Pink';
+};
+const paletteNames = [], paletteTotal = [];
+const paletteOf = s => {
+  // A nearly opaque pen still counts as pen ink here, though it draws like a highlight.
+  const name = colorName(colors[s] & 0xffffff) + (straight[s] & WASH || colors[s] >>> 24 < 200 ? ' highlight' : '');
+  let i = paletteNames.indexOf(name);
+  if (i < 0) { if (paletteNames.length < MAX_PAL) { paletteNames.push(name); paletteTotal.push(0); i = paletteNames.length - 1; } else i = MAX_PAL - 1; }
   return i;
 };
-const pal = colors.map(c => { const p = paletteOf(c); paletteTotal[p]++; return p; });
+// The swatch shows the entry's most used colour.
+const paletteSwatch = i => {
+  const n = new Map();
+  for (let s = 0; s < pal.length; s++) if (pal[s] === i && !hidden.has(s)) { const k = colors[s] & 0xffffff; n.set(k, (n.get(k) || 0) + 1); }
+  let best = 0, most = -1;
+  for (const [k, c] of n) if (c > most) { most = c; best = k; }
+  return best;
+};
+const pal = colors.map((_, s) => { const p = paletteOf(s); paletteTotal[p]++; return p; });
 const hidden = new Set(edits.hidden || []);
 
 // ---- Instances: each stroke becomes short capsules, in a detailed and a zoomed-out version.
@@ -278,19 +301,23 @@ const emit = (x0, y0, x1, y1, r, c, ord, meta) => {
   data[used] = x0; data[used + 1] = y0; data[used + 2] = x1; data[used + 3] = y1; data[used + 4] = r; ints[used + 5] = c; data[used + 6] = ord; ints[used + 7] = meta;
   used += STRIDE;
 };
-const fx = [], fy = [];
+const fx = [], fy = [], fw = [];
 // The app's own curve: quadratic pieces between point midpoints, with each point as the control.
+// The pressure width factor (fw) follows the same curve.
 const flatten = s => {
   const o = offsets[s], n = counts[s];
-  fx.length = fy.length = 0;
-  const X = i => P[2 * (o + i)], Y = i => P[2 * (o + i) + 1];
-  if (straight[s] & STRAIGHT || n < 3) { for (let i = 0; i < n; i++) { fx.push(X(i)); fy.push(Y(i)); } return; }
-  fx.push(X(0)); fy.push(Y(0));
+  fx.length = fy.length = fw.length = 0;
+  const X = i => P[2 * (o + i)], Y = i => P[2 * (o + i) + 1], F = i => Q[o + i] / 128;
+  if (straight[s] & STRAIGHT || n < 3) { for (let i = 0; i < n; i++) { fx.push(X(i)); fy.push(Y(i)); fw.push(F(i)); } return; }
+  fx.push(X(0)); fy.push(Y(0)); fw.push(F(0));
   for (let i = 1; i < n - 1; i++) {
-    const ax = i === 1 ? X(0) : (X(i - 1) + X(i)) / 2, ay = i === 1 ? Y(0) : (Y(i - 1) + Y(i)) / 2;
-    const bx = i === n - 2 ? X(n - 1) : (X(i) + X(i + 1)) / 2, by = i === n - 2 ? Y(n - 1) : (Y(i) + Y(i + 1)) / 2;
-    const qx = X(i), qy = Y(i), k = Math.min(MAX_SUB, Math.ceil((Math.hypot(qx - ax, qy - ay) + Math.hypot(bx - qx, by - qy)) / STEP) || 1);
-    for (let j = 1; j <= k; j++) { const t = j / k, u = 1 - t; fx.push(u * u * ax + 2 * u * t * qx + t * t * bx); fy.push(u * u * ay + 2 * u * t * qy + t * t * by); }
+    const ax = i === 1 ? X(0) : (X(i - 1) + X(i)) / 2, ay = i === 1 ? Y(0) : (Y(i - 1) + Y(i)) / 2, aw = i === 1 ? F(0) : (F(i - 1) + F(i)) / 2;
+    const bx = i === n - 2 ? X(n - 1) : (X(i) + X(i + 1)) / 2, by = i === n - 2 ? Y(n - 1) : (Y(i) + Y(i + 1)) / 2, bw = i === n - 2 ? F(n - 1) : (F(i) + F(i + 1)) / 2;
+    const qx = X(i), qy = Y(i), qw = F(i), k = Math.min(MAX_SUB, Math.ceil((Math.hypot(qx - ax, qy - ay) + Math.hypot(bx - qx, by - qy)) / STEP) || 1);
+    for (let j = 1; j <= k; j++) {
+      const t = j / k, u = 1 - t;
+      fx.push(u * u * ax + 2 * u * t * qx + t * t * bx); fy.push(u * u * ay + 2 * u * t * qy + t * t * by); fw.push(u * u * aw + 2 * u * t * qw + t * t * bw);
+    }
   }
 };
 const metaOf = s => pal[s] | (hidden.has(s) ? HIDDEN : 0) << 8;
@@ -309,8 +336,8 @@ const emitMain = s => {
   const r = widths[s] / 2, c = colors[s], ord = rank[s], meta = metaOf(s), start = used / STRIDE;
   flatten(s);
   if (dashes[s]) emitDots(s, r, c, ord, meta);
-  else if (fx.length === 1) emit(fx[0], fy[0], fx[0], fy[0], r, c, ord, meta);
-  else for (let i = 0; i + 1 < fx.length; i++) emit(fx[i], fy[i], fx[i + 1], fy[i + 1], r, c, ord, meta);
+  else if (fx.length === 1) emit(fx[0], fy[0], fx[0], fy[0], r * fw[0], c, ord, meta);
+  else for (let i = 0; i + 1 < fx.length; i++) emit(fx[i], fy[i], fx[i + 1], fy[i + 1], r * (fw[i] + fw[i + 1]) / 2, c, ord, meta);
   rangeMain[s] = [start, used / STRIDE - start];
 };
 // Points closer than LOD_GAP land on the same pixel when zoomed out.
@@ -318,18 +345,18 @@ const emitLite = s => {
   const o = offsets[s], n = counts[s], r = widths[s] / 2, c = colors[s], ord = rank[s], meta = metaOf(s), start = used / STRIDE;
   if (dashes[s]) { flatten(s); emitDots(s, r, c, ord, meta); }
   else {
-    let lx = P[2 * o], ly = P[2 * o + 1];
-    if (n === 1) emit(lx, ly, lx, ly, r, c, ord, meta);
+    let lx = P[2 * o], ly = P[2 * o + 1], lw = Q[o] / 128;
+    if (n === 1) emit(lx, ly, lx, ly, r * lw, c, ord, meta);
     for (let i = 1; i < n; i++) {
-      const x = P[2 * (o + i)], y = P[2 * (o + i) + 1];
-      if (i === n - 1 || straight[s] & STRAIGHT || Math.hypot(x - lx, y - ly) >= LOD_GAP) { emit(lx, ly, x, y, r, c, ord, meta); lx = x; ly = y; }
+      const x = P[2 * (o + i)], y = P[2 * (o + i) + 1], w = Q[o + i] / 128;
+      if (i === n - 1 || straight[s] & STRAIGHT || Math.hypot(x - lx, y - ly) >= LOD_GAP) { emit(lx, ly, x, y, r * (lw + w) / 2, c, ord, meta); lx = x; ly = y; lw = w; }
     }
   }
   rangeLite[s] = [start, used / STRIDE - start];
 };
 const boxes = [];
 const measureStroke = s => {
-  const r = widths[s] / 2;
+  const r = widths[s] / 2 * PRESSURE_ROOM;
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
   for (let i = offsets[s], e = i + counts[s]; i < e; i++) { const x = P[2 * i], y = P[2 * i + 1]; a = Math.min(a, x - r); b = Math.min(b, y - r); c = Math.max(c, x + r); d = Math.max(d, y + r); }
   boxes[4 * s] = a; boxes[4 * s + 1] = b; boxes[4 * s + 2] = c; boxes[4 * s + 3] = d;
@@ -650,8 +677,9 @@ document.querySelectorAll('[data-close]').forEach(el => { el.onclick = () => tog
 const isBlack = s => { const c = colors[s], r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255; return r < 60 && g < 60 && b < 60; };
 const sameRgb = (a, b) => (colors[a] & 0xffffff) === (colors[b] & 0xffffff);
 function detectSections() {
+  // Highlights are wide marks over writing, never headings or underlines.
   const live = [];
-  for (let s = 0; s < strokeCount(); s++) if (!hidden.has(s)) live.push(s);
+  for (let s = 0; s < strokeCount(); s++) if (!hidden.has(s) && !washOf(s)) live.push(s);
   if (!live.length) return [];
   const G = 128, grid = new Map();
   for (const s of live) {
@@ -679,7 +707,7 @@ function detectSections() {
   };
   // Underlined headings first. A fraction bar has something right beneath it, so it doesn't count.
   for (const s of live) {
-    const r = widths[s] / 2, w = boxes[4 * s + 2] - boxes[4 * s] - 2 * r, h = boxes[4 * s + 3] - boxes[4 * s + 1] - 2 * r;
+    const r = widths[s] / 2 * PRESSURE_ROOM, w = boxes[4 * s + 2] - boxes[4 * s] - 2 * r, h = boxes[4 * s + 3] - boxes[4 * s + 1] - 2 * r;
     if (w < 80 || h > Math.max(14, w * .06)) continue;
     const x0 = boxes[4 * s], x1 = boxes[4 * s + 2], y0 = boxes[4 * s + 1], y1 = boxes[4 * s + 3];
     const above = near(x0 - 16, y0 - 100, x1 + 16, y0 + 8).filter(o => o !== s);
@@ -747,16 +775,10 @@ $('prevS').onclick = () => goSection(currentSection - 1);
 $('nextS').onclick = () => goSection(currentSection + 1);
 
 // ---- Focus: show and hide by colour
-const colorName = key => {
-  const r = key & 255, g = key >> 8 & 255, b = key >> 16 & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-  if (d < 28) return mx < 70 ? 'Black' : mx > 225 ? 'White' : 'Grey';
-  const hue = (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
-  return hue < 45 || hue >= 355 ? 'Orange' : hue < 70 ? 'Yellow' : hue < 170 ? 'Green' : hue < 200 ? 'Teal' : hue < 260 ? 'Blue' : hue < 310 ? 'Purple' : 'Pink';
-};
 const DIM = .1;
 const focusState = i => vis[i] > .5 ? 'on' : 'off';
 function renderFocus() {
-  const rows = paletteKeys.map((key, i) => ({ key, i, n: paletteTotal[i] })).sort((a, b) => b.n - a.n);
+  const rows = paletteNames.map((name, i) => ({ name, i, n: paletteTotal[i] })).sort((a, b) => b.n - a.n);
   const list = $('focusList'), make = (label, swatch, n, off, toggle, only) => {
     const row = document.createElement('div'), main = document.createElement('button'), chip = document.createElement('span'), text = document.createElement('span'), count = document.createElement('span'), solo = document.createElement('button');
     row.style.cssText = 'display:flex;align-items:center;gap:2px';
@@ -770,7 +792,7 @@ function renderFocus() {
     return row;
   };
   const refresh = () => { renderFocus(); markFocused(); dirty(); };
-  const nodes = rows.filter(r => r.n).map(r => make(colorName(r.key), inkFor(r.key | 0xff000000), r.n, vis[r.i] < .5,
+  const nodes = rows.filter(r => r.n).map(r => make(r.name, inkFor(paletteSwatch(r.i) | 0xff000000), r.n, vis[r.i] < .5,
     () => { vis[r.i] = vis[r.i] > .5 ? 0 : 1; refresh(); },
     () => { vis.fill(DIM); vis[r.i] = 1; imageAlpha = DIM; refresh(); }));
   if (images.length) nodes.push(make('Pasted images', 'linear-gradient(135deg,#9aa,#dde)', images.length, imageAlpha < .5,
@@ -1000,7 +1022,7 @@ const paint = (strokes, values) => {
   strokes.forEach((s, n) => {
     const c = values[n];
     colors[s] = c; if (s < N0) recolored.add(s);
-    paletteTotal[pal[s]]--; pal[s] = paletteOf(c); paletteTotal[pal[s]]++;
+    paletteTotal[pal[s]]--; pal[s] = paletteOf(s); paletteTotal[pal[s]]++;
     for (const [start, count] of [rangeMain[s], rangeLite[s]]) {
       for (let i = 0; i < count; i++) { const b = (start + i) * STRIDE; ints[b + 5] = c; ints[b + 7] = (ints[b + 7] & 0xff00) | pal[s]; }
       lo = Math.min(lo, start); hi = Math.max(hi, start + count);
@@ -1010,10 +1032,10 @@ const paint = (strokes, values) => {
   miniDirty = true; dirty();
 };
 // New strokes go at the end of the instance data, as a chunk of their own.
-const appendStroke = (pts, width, color, flags, dash) => {
-  const s = addRecord(pts, width, color, flags, dash, Math.max(lastWrite(), 0));
+const appendStroke = (pts, width, color, flags, dash, scale) => {
+  const s = addRecord(pts, width, color, flags, dash, Math.max(lastWrite(), 0), scale);
   rank[s] = byTime.length; byTime.push(s);
-  const p = paletteOf(color); pal[s] = p; paletteTotal[p]++;
+  const p = paletteOf(s); pal[s] = p; paletteTotal[p]++;
   measureStroke(s);
   const start = used / STRIDE, id = allChunks.length;
   chunkOf[s] = id; emitMain(s);
@@ -1089,7 +1111,7 @@ const duplicateSelection = () => {
   for (const s of selS) {
     const o = offsets[s], pts = Array.from(P.subarray(2 * o, 2 * (o + counts[s])));
     for (let i = 0; i < pts.length; i += 2) { pts[i] += gap; pts[i + 1] += gap; }
-    made.push(appendStroke(pts, widths[s], colors[s], straight[s], dashes[s]));
+    made.push(appendStroke(pts, widths[s], colors[s], straight[s], dashes[s], Q.slice(o, o + counts[s])));
   }
   const cmd = { do: () => setHidden(made, [], false), undo: () => setHidden(made, [], true) };
   undoStack.push(cmd); redoStack.length = 0; syncHistory(); save();
@@ -1314,7 +1336,7 @@ cx = start.cx; cy = start.cy; z = start.z;
 draw();
 statusEl.hidden = true;
 canvas.classList.add('ready');
-window.__viewer = { instanceCount: () => used / STRIDE, prepMs, images: images.length, palette: () => paletteKeys.length,
+window.__viewer = { instanceCount: () => used / STRIDE, prepMs, images: images.length, palette: () => paletteNames.slice(),
   get loaded() { return images.filter(i => i.tex).length; }, get failed() { return failedImages; },
   get view() { return { cx, cy, z, W, H, dpr }; }, get selected() { return { strokes: selS.length, images: selI.length }; },
   get sections() { return sections.map(h => ({ level: h.level, n: h.strokes.length, x: Math.round(h.x0), y: Math.round(h.y0), w: Math.round(h.x1 - h.x0), h: Math.round(h.y1 - h.y0) })); },

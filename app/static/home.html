@@ -37,9 +37,11 @@
   li a:focus-visible, .del:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
   .name { font-size: 1.1rem; overflow-wrap: anywhere; }
   .meta { color: var(--ink-faint); font-family: var(--mono); font-size: .8rem; font-variant-numeric: tabular-nums; }
-  .del { flex: none; width: 3rem; display: grid; place-items: center; border: 0; background: none; color: var(--ink-faint); cursor: pointer; transition: color .2s var(--ease), background-color .2s var(--ease); }
+  .del, .ren { flex: none; width: 3rem; display: grid; place-items: center; border: 0; background: none; color: var(--ink-faint); cursor: pointer; transition: color .2s var(--ease), background-color .2s var(--ease); }
   .del:hover { color: var(--danger); background: var(--surface); }
-  .del svg { width: 18px; height: 18px; }
+  .ren:hover { color: var(--signal); background: var(--surface); }
+  .ren:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .del svg, .ren svg { width: 18px; height: 18px; }
   svg { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
   #empty { margin: 1.4rem 0 0; color: var(--ink-dim); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -69,7 +71,7 @@ async function refresh() {
   if (!res.ok) return say('Your notes couldn’t be listed. Reload the page.', true);
   const rows = await res.json(), list = $('list');
   list.replaceChildren(...rows.map(row => {
-    const li = document.createElement('li'), a = document.createElement('a'), name = document.createElement('span'), meta = document.createElement('span'), del = document.createElement('button');
+    const li = document.createElement('li'), a = document.createElement('a'), name = document.createElement('span'), meta = document.createElement('span'), del = document.createElement('button'), ren = document.createElement('button');
     a.href = `/n/${row.id}/`;
     name.className = 'name'; name.textContent = row.title;
     meta.className = 'meta';
@@ -78,10 +80,24 @@ async function refresh() {
     del.className = 'del'; del.type = 'button'; del.title = 'Delete'; del.setAttribute('aria-label', `Delete ${row.title}`);
     del.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg>';
     del.onclick = () => remove(row);
-    li.append(a, del);
+    ren.className = 'ren'; ren.type = 'button'; ren.title = 'Rename'; ren.setAttribute('aria-label', `Rename ${row.title}`);
+    ren.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5Z"/></svg>';
+    ren.onclick = () => rename(row);
+    li.append(a, ren, del);
     return li;
   }));
   list.hidden = !rows.length; $('empty').hidden = !!rows.length;
+}
+
+async function rename(row) {
+  const title = prompt('New name for this note. Uploading the file again keeps it.', row.title);
+  if (title === null || !title.trim() || title.trim() === row.title) return;
+  const res = await fetch(`/api/notes/${row.id}`, { method: 'PATCH', headers: { 'X-Concepts-Action': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ title }) });
+  let body = {};
+  try { body = await res.json(); } catch {}
+  if (!res.ok) return say(body.error || 'That note couldn’t be renamed. Try again.', true);
+  say(`Renamed to ${body.title}.`);
+  refresh();
 }
 
 async function remove(row) {

@@ -22,7 +22,8 @@ Tailscale Serve was set once, and persists:
 `app/concepts.py` holds what was worked out from real files:
 
 - A `.concepts` file is a ZIP. `tree.pack` is MessagePack and `resources/` holds pasted images.
-- Stroke points are 16 bytes each, with x and y first. The y axis points up.
+- Stroke points are 16 bytes each: x and y as floats, then four uint16 of speed, pressure and two pen-angle values.
+  The y axis points up. Pressure varies pen width gently (`PRESSURE_*`, 0.8–1.2× the stored width). Speed is ignored.
 - Images sit centred on the translation of their transform.
 - A placed PDF page is an image item whose resource is a `.pdf`: field 3 is the 0-based page number and field 4 the size.
   Each page is rendered to a JPEG at upload with pypdfium2, sized to how large it sits on the canvas (800–2048 px).
@@ -37,8 +38,9 @@ Airbrush softness and brush textures aren't reproduced. See-through strokes and 
 
 ## Viewer features
 
-- **Sections**: headings are found in the browser from underlines of the same colour and larger writing, so any file works.
-- **Focus**: show, hide or solo each ink colour and the pasted images.
+- **Sections**: headings are found in the browser from underlines of the same colour and larger writing, so any file works. Highlights are ignored.
+- **Rename** from the notes list. The name survives uploading the file again.
+- **Focus**: show, hide or solo each ink colour and the pasted images. Colours with the same name merge; highlights stay separate from pen ink.
 - **Time machine**: replays strokes by timestamp, with the camera following the pen.
 - **Edit**: pen, marker, select, move, resize, rotate, recolour, duplicate, delete, undo and redo.
 - **Minimap, dark paper, full screen, picture export, links to a view, keyboard shortcuts** (press `?`).

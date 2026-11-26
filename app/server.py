@@ -22,7 +22,10 @@ def library():
         try:
             with open(f'{NOTES}/{ident}/notes.json') as f:
                 m = json.load(f)
-            rows.append(dict(id=ident, title=m['title'], stats=m['stats'], uploaded=os.path.getmtime(f'{NOTES}/{ident}/notes.json')))
+            # The stored file keeps the upload time; notes.json changes on rename.
+            src = f'{NOTES}/{ident}/source.concepts'
+            uploaded = os.path.getmtime(src if os.path.exists(src) else f'{NOTES}/{ident}/notes.json')
+            rows.append(dict(id=ident, title=m['title'], stats=m['stats'], uploaded=uploaded))
         except (OSError, ValueError, KeyError):
             continue
     return sorted(rows, key=lambda r: -r['uploaded'])
@@ -39,11 +42,26 @@ def same_drawing(a, b):
     return old['stats']['strokes'] == new['stats']['strokes'] and old['stats']['points'] == new['stats']['points']
 
 
+def write_json(path, obj):
+    tmp = f'{path}.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(obj, f, separators=(',', ':'))
+    os.replace(tmp, path)
+
+
 def install(ident, built, old):
     target = f'{NOTES}/{ident}'
     if os.path.isdir(target):
         if os.path.exists(f'{target}/edits.json') and same_drawing(target, built):
             shutil.copy(f'{target}/edits.json', f'{built}/edits.json')
+        # A name given in the viewer outlives re-uploads of the file.
+        with open(f'{target}/notes.json') as f:
+            old_meta = json.load(f)
+        if old_meta.get('renamed'):
+            with open(f'{built}/notes.json') as f:
+                meta = json.load(f)
+            meta.update(title=old_meta['title'], renamed=True)
+            write_json(f'{built}/notes.json', meta)
         os.rename(target, old)
     os.rename(built, target)
 
@@ -59,7 +77,7 @@ def upgrade_notes():
                 continue
             work = tempfile.mkdtemp(dir=TMP)
             concepts.export(f'{base}/source.concepts', m['title'], f'{work}/note')
-            shutil.copy(f'{base}/source.concepts', f'{work}/note/source.concepts')
+            shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
             install(ident, f'{work}/note', f'{work}/old')
             shutil.rmtree(work, ignore_errors=True)
             print(f'upgraded {ident}', flush=True)
@@ -215,8 +233,8 @@ class Handler(BaseHTTPRequestHandler):
                 install(ident, f'{work}/note', old)
             print(f'built {ident} in {time.perf_counter() - started:.2f}s', flush=True)
             with open(f'{target}/notes.json') as f:
-                stats = json.load(f)['stats']
-            self.json(201, dict(id=ident, url=f'/n/{ident}/', title=title, stats=stats))
+                meta = json.load(f)
+            self.json(201, dict(id=ident, url=f'/n/{ident}/', title=meta['title'], stats=meta['stats']))
         except concepts.ConceptsError as e:
             self.json(422, dict(error=str(e)))
         except Exception:
@@ -253,6 +271,38 @@ class Handler(BaseHTTPRequestHandler):
             json.dump(clean, f, separators=(',', ':'))
         os.replace(tmp, f'{target}/edits.json')
         self.json(200, dict(ok=True))
+
+    def do_PATCH(self):
+        """Rename a note."""
+        self.unread_body = True
+        m = re.fullmatch(rf'/api/notes/({ID})', self.path)
+        if not m:
+            return self.json(404, dict(error='Not found.'))
+        if not self.guarded():
+            return
+        target = f'{NOTES}/{m.group(1)}'
+        try:
+            size = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            return self.json(411, dict(error='Size is missing.'))
+        if size > 4096:
+            return self.json(413, dict(error='That name is too long.'))
+        body = self.rfile.read(size)
+        self.unread_body = False
+        try:
+            title = ' '.join(str(json.loads(body)['title']).split())[:120]
+        except (ValueError, TypeError, KeyError):
+            return self.json(400, dict(error='That name couldn’t be read.'))
+        if not title:
+            return self.json(400, dict(error='The name can’t be empty.'))
+        with build_lock:
+            if not os.path.isdir(target):
+                return self.json(404, dict(error='This note doesn’t exist.'))
+            with open(f'{target}/notes.json') as f:
+                meta = json.load(f)
+            meta.update(title=title, renamed=True)
+            write_json(f'{target}/notes.json', meta)
+        self.json(200, dict(ok=True, title=title))
 
     def do_DELETE(self):
         m = re.fullmatch(rf'/api/notes/({ID})', self.path)
