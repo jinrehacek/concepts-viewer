@@ -142,7 +142,7 @@
   <a id="home" href="/" title="All notes" aria-label="All notes"><svg class="i" viewBox="0 0 20 20"><path d="M12.5 4 6.5 10l6 6"/></svg></a>
   <span id="name"></span><span class="sep wide"></span>
   <button id="out" title="Zoom out (−)" aria-label="Zoom out"><svg class="i" viewBox="0 0 20 20"><path d="M4 10h12"/></svg></button>
-  <button id="pct" title="Show the whole canvas (0)" aria-label="Show the whole canvas">100%</button>
+  <button id="pct" title="Actual size" aria-label="Zoom to actual size">100%</button>
   <button id="in" title="Zoom in (+)" aria-label="Zoom in"><svg class="i" viewBox="0 0 20 20"><path d="M4 10h12M10 4v12"/></svg></button>
   <button id="fit" title="Show the whole canvas (0)" aria-label="Show the whole canvas"><svg class="i" viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
   <span class="sep wide"></span>
@@ -184,6 +184,7 @@
     <dt><kbd>Space</kbd></dt><dd>Hold to drag the view while editing</dd>
     <dt><kbd>Del</kbd> <kbd>Ctrl+D</kbd></dt><dd>Delete, duplicate</dd>
     <dt><kbd>Ctrl+Z</kbd></dt><dd>Undo. Add Shift to redo</dd>
+    <dt><kbd>Esc</kbd></dt><dd>Close what’s open, or go back to all notes</dd>
   </dl>
   <form method="dialog"><button class="text">Close</button></form>
 </dialog>
@@ -197,13 +198,15 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
 if (!gl) return fail('This browser can’t show these notes because WebGL 2 is turned off or unavailable. Try a current version of Chrome, Safari or Firefox.');
 
-let manifest, buf, edits;
+let manifest, buf, edits, profile = {};
 try {
-  const [m, b, e] = await Promise.all([fetch('notes.json'), fetch('notes.bin'), fetch('edits.json')]);
+  const [m, b, e, p] = await Promise.all([fetch('notes.json'), fetch('notes.bin'), fetch('edits.json'), fetch('profile.json').catch(() => null)]);
   if (!m.ok || !b.ok || !e.ok) throw new Error(`HTTP ${m.status}/${b.status}/${e.status}`);
   manifest = await m.json();
   buf = await b.arrayBuffer();
   edits = await e.json();
+  // Optional, hand-written per note. See README: heading colours and section fixes.
+  if (p && p.ok) profile = await p.json().catch(() => ({}));
 } catch (e) {
   return fail('The notes didn’t load. Check your connection and reload the page.');
 }
@@ -684,6 +687,16 @@ function detectSections() {
   const live = [];
   for (let s = 0; s < strokeCount(); s++) if (!hidden.has(s) && !washOf(s)) live.push(s);
   if (!live.length) return [];
+  // Headings are written in one ink: the profile's heading colours, or else the note's most used ink.
+  // That leaves out side notes in another colour, which are often underlined too.
+  const inkName = s => colorName(colors[s] & 0xffffff);
+  let headingInk = profile.headingColors;
+  if (!Array.isArray(headingInk) || !headingInk.length) {
+    const count = new Map();
+    for (const s of live) count.set(inkName(s), (count.get(inkName(s)) || 0) + 1);
+    headingInk = [[...count].sort((a, b) => b[1] - a[1])[0][0]];
+  }
+  const headingInkOk = s => headingInk.includes(inkName(s));
   const G = 128, grid = new Map();
   for (const s of live) {
     const k = Math.floor((boxes[4 * s] + boxes[4 * s + 2]) / 2 / G) + ':' + Math.floor((boxes[4 * s + 1] + boxes[4 * s + 3]) / 2 / G);
@@ -711,7 +724,7 @@ function detectSections() {
   // Underlined headings first. A fraction bar has something right beneath it, so it doesn't count.
   for (const s of live) {
     const r = widths[s] / 2 * PRESSURE_ROOM, w = boxes[4 * s + 2] - boxes[4 * s] - 2 * r, h = boxes[4 * s + 3] - boxes[4 * s + 1] - 2 * r;
-    if (w < 80 || h > Math.max(14, w * .06)) continue;
+    if (w < 80 || h > Math.max(14, w * .06) || !headingInkOk(s)) continue;
     const x0 = boxes[4 * s], x1 = boxes[4 * s + 2], y0 = boxes[4 * s + 1], y1 = boxes[4 * s + 3];
     const above = near(x0 - 16, y0 - 100, x1 + 16, y0 + 8).filter(o => o !== s);
     const same = above.filter(o => sameRgb(o, s));
@@ -722,7 +735,7 @@ function detectSections() {
     addHeading([...same, s], s);
   }
   // Big writing without an underline.
-  const big = live.filter(s => widths[s] >= median * 1.7 && !(isBlack(s) && widths[s] < median * 2.5));
+  const big = live.filter(s => widths[s] >= median * 1.7 && headingInkOk(s) && !(isBlack(s) && widths[s] < median * 2.5));
   const seen = new Set();
   for (const s of big) {
     if (seen.has(s)) continue;
@@ -733,7 +746,43 @@ function detectSections() {
     }
     if (group.length >= 4) addHeading(group);
   }
-  return found.sort((a, b) => a.t - b.t);
+  // A title over several lines, or with a gap between words, is found in pieces. Join pieces that sit
+  // directly under each other or next to each other on one line.
+  const joins = (a, b) => {
+    const ha = a.y1 - a.y0, hb = b.y1 - b.y0, h = Math.max(ha, hb);
+    const xOverlap = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), yOverlap = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+    const yGap = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1), xGap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+    const stacked = yGap < h * .6 && (xOverlap > 0 || Math.abs(a.x0 - b.x0) < h);
+    const inLine = yOverlap > Math.min(ha, hb) * .5 && xGap < h * 1.2;
+    return stacked || inLine;
+  };
+  for (let merged = true; merged;) {
+    merged = false;
+    for (let i = 0; i < found.length && !merged; i++) for (let j = i + 1; j < found.length && !merged; j++) {
+      const a = found[i], b = found[j];
+      if (!joins(a, b)) continue;
+      found[i] = { strokes: [...a.strokes, ...b.strokes], x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1),
+        t: Math.min(a.t, b.t), level: Math.min(a.level, b.level) };
+      found.splice(j, 1); merged = true;
+    }
+  }
+  // Writing is wider than tall. Squarer finds are small drawings, such as matrices with an underline.
+  // Writing has letters: strokes taller than a line is thick. Finds made only of flat lines are dividers or boxes.
+  const letters = h => h.strokes.filter(s => !(straight[s] & STRAIGHT) && boxes[4 * s + 3] - boxes[4 * s + 1] - widths[s] * PRESSURE_ROOM > 12).length;
+  let result = found.filter(h => h.x1 - h.x0 >= (h.y1 - h.y0) * 1.4 && letters(h) >= 3);
+  // Hand-tuned fixes from the profile, in canvas coordinates [x0, y0, x1, y1]:
+  // hide drops a found heading whose centre lies in the box, add makes the strokes inside a box a heading.
+  const sec = profile.sections || {}, inBox = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+  for (const b of sec.hide || []) result = result.filter(h => !inBox(b, (h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2));
+  for (const a of sec.add || []) {
+    const b = a.box || a, strokes = live.filter(s => inBox(b, (boxes[4 * s] + boxes[4 * s + 2]) / 2, (boxes[4 * s + 1] + boxes[4 * s + 3]) / 2));
+    if (!strokes.length) continue;
+    result = result.filter(h => !(h.x0 < b[2] && h.x1 > b[0] && h.y0 < b[3] && h.y1 > b[1]));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, t = Infinity;
+    for (const s of strokes) { x0 = Math.min(x0, boxes[4 * s]); y0 = Math.min(y0, boxes[4 * s + 1]); x1 = Math.max(x1, boxes[4 * s + 2]); y1 = Math.max(y1, boxes[4 * s + 3]); t = Math.min(t, times[s]); }
+    result.push({ strokes, x0, y0, x1, y1, t, level: a.level || 1 });
+  }
+  return result.sort((a, b) => a.t - b.t);
 }
 let sections = detectSections(), sectionsStale = false, currentSection = -1;
 const inkFor = c => {
@@ -900,6 +949,11 @@ const setDark = on => {
 document.documentElement.style.setProperty('--paper', manifest.bg);
 try { if (localStorage.getItem('notes-dark')) setDark(true); } catch {}
 $('mDark').onclick = () => { setDark(!dark); togglePanel('menu'); };
+// Flush an edit that is still waiting to be saved, so leaving never drops it.
+const leaveToList = async () => {
+  if (savePending) { clearTimeout(saveTimer); savePending = false; await putEdits(snapshot()).catch(() => {}); }
+  location.assign('/');
+};
 const fullScreen = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
 $('mFull').onclick = () => { fullScreen(); togglePanel('menu'); };
 $('mKeys').onclick = () => { togglePanel('menu'); $('keys').showModal(); };
@@ -1065,9 +1119,11 @@ const snapshot = () => {
   return { strokes: pack(cum.strokes), images: pack(cum.images), hidden: [...hidden].filter(s => s < N0), hiddenImages: [...hiddenImages],
     colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])), ink };
 };
+let savePending = false;
 const save = () => {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimer); savePending = true;
   saveTimer = setTimeout(async () => {
+    savePending = false;
     try { if (!(await putEdits(snapshot())).ok) throw 0; }
     catch { toast('That change wasn’t saved. Check your connection.'); }
   }, 350);
@@ -1269,7 +1325,9 @@ const zoomBtn = f => flyTo(zoomTarget(W / 2, H / 2, f), 240);
 const showAll = () => flyTo(fitView(), 420);
 $('in').onclick = () => zoomBtn(1.6);
 $('out').onclick = () => zoomBtn(1 / 1.6);
-$('fit').onclick = $('pct').onclick = showAll;
+$('fit').onclick = showAll;
+// The zoom readout resets to actual size around the middle of the screen.
+$('pct').onclick = () => flyTo({ cx, cy, z: clampZ(1) }, 320);
 addEventListener('keyup', e => { if (e.key === ' ') { spaceHeld = false; canvas.classList.remove('drag'); } });
 addEventListener('keydown', e => {
   if ($('keys').open) return;
@@ -1298,7 +1356,11 @@ addEventListener('keydown', e => {
   else if (lower === 'p' && editing) setTool('pen');
   else if (lower === 'm' && editing) setTool('marker');
   else if ((k === 'Delete' || k === 'Backspace') && editing && selBox) removeSelection();
-  else if (k === 'Escape') { if (editing) { selBox ? setSelection([], []) : setEditing(false); } else closePanels(); }
+  else if (k === 'Escape') {
+    // Esc closes whatever is open; with nothing open it goes back to the list of notes.
+    const open = Object.keys(panels).some(p => !$(p).hidden) || document.fullscreenElement || document.querySelector('dialog[open]');
+    if (editing) { selBox ? setSelection([], []) : setEditing(false); } else if (open) closePanels(); else leaveToList();
+  }
   else if (k.startsWith('Arrow')) {
     stop();
     const dx = (k === 'ArrowRight') - (k === 'ArrowLeft'), dy = (k === 'ArrowDown') - (k === 'ArrowUp');

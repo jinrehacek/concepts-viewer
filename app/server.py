@@ -55,6 +55,9 @@ def install(ident, built, old):
     if os.path.isdir(target):
         if os.path.exists(f'{target}/edits.json') and same_drawing(target, built):
             shutil.copy(f'{target}/edits.json', f'{built}/edits.json')
+        # The note's profile (heading colours, hand-tuned sections) is kept across uploads.
+        if os.path.exists(f'{target}/profile.json'):
+            shutil.copy(f'{target}/profile.json', f'{built}/profile.json')
         # A name given in the viewer outlives re-uploads of the file.
         with open(f'{target}/notes.json') as f:
             old_meta = json.load(f)
@@ -236,6 +239,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.page('viewer.html')
         if rest == '/notes.json':
             return self.file(f'{base}/notes.json', 'application/json')
+        if rest == '/profile.json':
+            if not os.path.exists(f'{base}/profile.json'):
+                return self.json(200, {})
+            return self.file(f'{base}/profile.json', 'application/json')
         if rest == '/edits.json':
             if not os.path.exists(f'{base}/edits.json'):
                 return self.json(200, {})

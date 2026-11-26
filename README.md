@@ -40,6 +40,10 @@ Airbrush softness and brush textures aren't reproduced. See-through strokes and 
 ## Viewer features
 
 - **Sections**: headings are found in the browser from underlines of the same colour and larger writing, so any file works. Highlights are ignored.
+- **Profiles**: an optional `profile.json` in a note's folder tunes Sections by hand. `headingColors` lists the ink colour
+  names headings use (default: the note's most used ink). `sections.hide` drops found headings whose centre is in a box, and
+  `sections.add` turns the strokes in a box into a heading; boxes are canvas coordinates `[x0, y0, x1, y1]`. Profiles are kept
+  across uploads. `window.__viewer.sections` lists the found headings with their positions.
 - **Rename** from the notes list. The name survives uploading the file again.
 - **Folders and order**: drag a note or folder by its grip to reorder, or drop a note on a folder's name to file it.
   The layout lives in `data/library.json`; new uploads appear at the top.
