@@ -6,7 +6,8 @@ iPad `.concept` files are rejected.
 Live, tailnet only: <https://server.mole-tint.ts.net:8449/>
 
 Runs on `server` from `~/Serving/concepts-viewer`. Notes live in `data/` there, which isn't in the backup
-config; uploaded files are converted, so keep your originals. Uploading a file again updates the note and keeps its link.
+config; uploaded files are converted, so keep your originals. Uploading a file again updates the note and keeps its link. A note is matched by the drawing's
+Concepts identifier and the file name, because Concepts keeps the identifier when a drawing is duplicated.
 
 ## Deploy
 

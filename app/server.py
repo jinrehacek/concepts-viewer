@@ -1,5 +1,5 @@
 """Upload, store and serve Concepts notes. Listens on the tailnet only, behind Tailscale Serve."""
-import json, mimetypes, os, re, shutil, tempfile, threading, time, traceback
+import json, mimetypes, os, re, shutil, tempfile, threading, time, traceback, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
@@ -67,6 +67,38 @@ def install(ident, built, old):
     os.rename(built, target)
 
 
+def source_key(name):
+    return ' '.join(str(name).split()).casefold()
+
+
+def stored_source(ident):
+    """The file name a note was uploaded from. Notes from before this was recorded fall back to an unrenamed title."""
+    with open(f'{NOTES}/{ident}/notes.json') as f:
+        m = json.load(f)
+    return m.get('source') or (None if m.get('renamed') else m['title'])
+
+
+def pick_id(identifier, source):
+    """Concepts keeps a drawing's identifier when it's duplicated, so the file name tells copies apart.
+    The first file with an identifier keeps it as its id; a copy under another name gets an id of its own."""
+    if not os.path.isdir(f'{NOTES}/{identifier}'):
+        return identifier
+    stored = stored_source(identifier)
+    if stored is not None and source_key(stored) == source_key(source):
+        return identifier
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f'{identifier}/{source_key(source)}'))
+
+
+def stamp(built, ident, source):
+    """Record the note's id and the file name it came from in its manifest."""
+    with open(f'{built}/notes.json') as f:
+        meta = json.load(f)
+    meta['id'] = ident
+    if source:
+        meta['source'] = source
+    write_json(f'{built}/notes.json', meta)
+
+
 def upgrade_notes():
     """Rebuild notes written by an older version, from the file that was uploaded."""
     for ident in os.listdir(NOTES):
@@ -78,6 +110,7 @@ def upgrade_notes():
                 continue
             work = tempfile.mkdtemp(dir=TMP)
             concepts.export(f'{base}/source.concepts', m['title'], f'{work}/note')
+            stamp(f'{work}/note', ident, m.get('source'))
             shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
             install(ident, f'{work}/note', f'{work}/old')
             shutil.rmtree(work, ignore_errors=True)
@@ -247,7 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             self.unread_body = False
             started = time.perf_counter()
             with build_lock:
-                ident = concepts.export(f'{work}/upload', title, f'{work}/note')
+                ident = pick_id(concepts.export(f'{work}/upload', title, f'{work}/note'), title)
+                stamp(f'{work}/note', ident, title)
                 target = f'{NOTES}/{ident}'
                 old = f'{work}/old'
                 os.rename(f'{work}/upload', f'{work}/note/source.concepts')
