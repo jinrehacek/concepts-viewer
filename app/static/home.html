@@ -35,20 +35,43 @@
   #msg { min-height: 1.5em; margin: .7rem 0 0; padding: 0 1.1rem; color: var(--ink-dim); font-size: .84rem; overflow-wrap: anywhere; }
   #msg.err { color: var(--danger); }
 
-  #list { display: flex; flex-direction: column; gap: .2rem; margin: 1.2rem 0 0; padding: 0; list-style: none; }
-  li { display: flex; align-items: stretch; gap: .2rem; border-radius: 10px; transition: background-color .2s var(--ease); }
-  li:hover, li:focus-within { background-color: var(--surface); }
-  li a { flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; padding: .6rem 1.1rem; border-radius: 10px;
+  .tools { display: flex; justify-content: flex-end; margin: .6rem 0 0; }
+  .tool { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .8rem; border: 0; border-radius: 8px; background: none; color: var(--ink-faint);
+    font: inherit; font-size: .8rem; cursor: pointer; transition: color .2s var(--ease), background-color .2s var(--ease); }
+  .tool:hover, .tool:focus-visible { color: var(--match); background: var(--surface); }
+  .tool:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .tool svg { width: 15px; height: 15px; color: var(--signal); }
+  #list, .sub { display: flex; flex-direction: column; gap: .2rem; margin: 0; padding: 0; list-style: none; }
+  #list { position: relative; margin-top: .4rem; }
+  .sub { margin: .2rem 0 .3rem 1.6rem; padding-left: .5rem; border-left: 1px solid var(--edge-strong); }
+  .sub .hint { padding: .45rem 1.1rem; color: var(--ink-faint); font-size: .8rem; }
+  .row { position: relative; display: flex; align-items: stretch; gap: .2rem; border-radius: 10px; transition: background-color .2s var(--ease); }
+  .row:hover, .row:focus-within { background-color: var(--surface); }
+  .row a { flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; padding: .6rem 1.1rem; border-radius: 10px;
     color: var(--ink); text-decoration: none; }
-  li a:focus-visible, .act:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .row a:focus-visible, .act:focus-visible, .fold:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
   .name { font-size: 1rem; overflow-wrap: anywhere; transition: color .2s var(--ease); }
   .meta { flex: none; color: var(--ink-faint); font-size: .84rem; font-variant-numeric: tabular-nums; letter-spacing: .01em; white-space: nowrap; transition: color .2s var(--ease); }
-  li:hover .name, li a:focus-visible .name { color: var(--match); }
-  li:hover .meta, li a:focus-visible .meta { color: var(--ink-dim); }
+  .row:hover .name, .row a:focus-visible .name, .fold:focus-visible .name { color: var(--match); }
+  .row:hover .meta, .row a:focus-visible .meta { color: var(--ink-dim); }
   .part { white-space: nowrap; }
   .act { flex: none; width: 2.6rem; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--ink-faint); cursor: pointer;
     opacity: .55; transition: color .2s var(--ease), opacity .2s var(--ease); }
-  li:hover .act, li:focus-within .act { opacity: 1; }
+  .row:hover .act, .row:focus-within .act { opacity: 1; }
+  .grip { flex: none; width: 1.6rem; display: grid; place-items: center; margin-right: -.9rem; color: var(--ink-faint); cursor: grab; touch-action: none;
+    opacity: 0; transition: opacity .2s var(--ease); }
+  .row:hover .grip, .row:focus-within .grip, body.dragging .grip { opacity: .8; }
+  .grip svg { width: 14px; height: 14px; fill: currentColor; stroke: none; }
+  .fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: .6rem; padding: .6rem 1.1rem; border: 0; border-radius: 10px; background: none;
+    color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .fold .chev { width: 13px; height: 13px; flex: none; color: var(--ink-faint); transition: transform .2s var(--ease); }
+  .folder.closed .chev { transform: rotate(-90deg); }
+  .fold .ficon { width: 17px; height: 17px; flex: none; color: var(--signal); }
+  .fold .meta { margin-left: auto; }
+  body.dragging, body.dragging * { cursor: grabbing !important; user-select: none; }
+  .lifted { z-index: 5; background: var(--surface); box-shadow: 0 10px 30px #0006; border-radius: 10px; transition: none; }
+  .row.into { background: var(--surface); outline: 2px solid var(--signal); outline-offset: -2px; }
+  #mark { position: absolute; left: 0; right: 0; height: 2px; border-radius: 1px; background: var(--signal); pointer-events: none; display: none; }
   .act svg { width: 17px; height: 17px; }
   .ren:hover { color: var(--signal); }
   .del:hover { color: var(--danger); }
@@ -62,9 +85,11 @@
   @media (max-width: 560px) {
     html { font-size: 16px; }
     main { width: min(760px, 100% - 2rem); }
-    li a { flex-direction: column; justify-content: center; gap: .2rem; min-height: 4.25rem; padding: .9rem 1rem; }
+    .row a { flex-direction: column; justify-content: center; gap: .2rem; min-height: 4.25rem; padding: .9rem 1rem; }
     .meta { font-size: .8rem; white-space: normal; }
     .act { opacity: 1; width: 2.3rem; }
+    .grip { opacity: .7; }
+    .sub { margin-left: .8rem; }
     footer { font-size: .68rem; letter-spacing: .12em; }
   }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -80,6 +105,7 @@
   <!-- No accept filter: Android greys out file types it doesn't recognise, and .concepts is one of them. -->
   <input id="file" type="file" multiple hidden>
   <p id="msg" role="status"></p>
+  <div class="tools"><button id="newFolder" class="tool" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5v9.5h15V7.5H9.5L8 5.5ZM10 9.5v4M8 11.5h4"/></svg>New folder</button></div>
   <ul id="list" hidden></ul>
   <p id="empty" hidden>Nothing here yet. Upload files exported from Concepts. A single file opens straight away.</p>
   <footer>
@@ -96,28 +122,175 @@ const fmt = n => n.toLocaleString('en-US');
 const say = (text, err) => { $('msg').textContent = text; $('msg').classList.toggle('err', !!err); };
 const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
 
+const ICON = {
+  del: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg>',
+  ren: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5Z"/></svg>',
+  grip: '<svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="4.5" cy="3" r="1.2"/><circle cx="9.5" cy="3" r="1.2"/><circle cx="4.5" cy="7" r="1.2"/><circle cx="9.5" cy="7" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="9.5" cy="11" r="1.2"/></svg>',
+  chev: '<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7.5l5 5 5-5"/></svg>',
+  folder: '<svg class="ficon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5v9.5h15V7.5H9.5L8 5.5Z"/></svg>',
+};
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
+const action = (cls, title, label, icon, fn) => { const b = el('button', `act ${cls}`, icon); b.type = 'button'; b.title = title; b.setAttribute('aria-label', label); b.onclick = fn; return b; };
+
+// The layout: top-level order of note ids and 'f:<id>' folders, and each folder's notes. Stored on the server.
+let notes = new Map(), layout = { order: [], folders: {} };
+const folderKey = id => `f:${id}`;
+
+// Drop notes that were deleted, and put new ones at the top, newest first.
+function normalize() {
+  const seen = new Set(), keep = id => notes.has(id) && !seen.has(id) && seen.add(id);
+  for (const f of Object.values(layout.folders)) f.notes = f.notes.filter(keep);
+  layout.order = layout.order.filter(e => e.startsWith('f:') ? layout.folders[e.slice(2)] : keep(e));
+  for (const id of Object.keys(layout.folders)) if (!layout.order.includes(folderKey(id))) layout.order.push(folderKey(id));
+  const fresh = [...notes.values()].filter(r => !seen.has(r.id)).sort((a, b) => b.uploaded - a.uploaded).map(r => r.id);
+  layout.order.unshift(...fresh);
+}
+
+async function save() {
+  const res = await fetch('/api/library', { method: 'PUT', headers: { 'X-Concepts-Action': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(layout) }).catch(() => null);
+  if (!res || !res.ok) say('The new order couldn’t be saved. Reload and try again.', true);
+}
+
 async function refresh() {
-  const res = await fetch('/api/notes');
+  const [res, lib] = await Promise.all([fetch('/api/notes'), fetch('/api/library').catch(() => null)]);
   if (!res.ok) return say('Your notes couldn’t be listed. Reload the page.', true);
-  const rows = await res.json(), list = $('list');
-  list.replaceChildren(...rows.map(row => {
-    const li = document.createElement('li'), a = document.createElement('a'), name = document.createElement('span'), meta = document.createElement('span'), del = document.createElement('button'), ren = document.createElement('button');
-    a.href = `/n/${row.id}/`;
-    name.className = 'name'; name.textContent = row.title;
-    meta.className = 'meta';
-    const parts = [plural(row.stats.strokes, 'stroke'), plural(row.stats.images, 'image'), new Date(row.uploaded * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })];
-    parts.forEach((text, i) => { if (i) { const dot = document.createElement('span'); dot.className = 'sig'; dot.textContent = ' · '; meta.append(dot); } const part = document.createElement('span'); part.className = 'part'; part.textContent = text; meta.append(part); });
-    a.append(name, meta);
-    del.className = 'act del'; del.type = 'button'; del.title = 'Delete'; del.setAttribute('aria-label', `Delete ${row.title}`);
-    del.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg>';
-    del.onclick = () => remove(row);
-    ren.className = 'act ren'; ren.type = 'button'; ren.title = 'Rename'; ren.setAttribute('aria-label', `Rename ${row.title}`);
-    ren.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5Z"/></svg>';
-    ren.onclick = () => rename(row);
-    li.append(a, ren, del);
-    return li;
-  }));
-  list.hidden = !rows.length; $('empty').hidden = !!rows.length;
+  notes = new Map((await res.json()).map(r => [r.id, r]));
+  if (lib && lib.ok) layout = await lib.json();
+  normalize();
+  render();
+}
+
+function noteRow(row, parent) {
+  const li = el('li', 'row note'), a = el('a'), name = el('span', 'name'), meta = el('span', 'meta'), grip = el('span', 'grip', ICON.grip);
+  li.dataset.id = row.id; li.dataset.parent = parent || '';
+  a.href = `/n/${row.id}/`;
+  name.textContent = row.title;
+  const parts = [plural(row.stats.strokes, 'stroke'), plural(row.stats.images, 'image'), new Date(row.uploaded * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })];
+  parts.forEach((text, i) => { if (i) meta.append(Object.assign(el('span', 'sig'), { textContent: ' · ' })); meta.append(Object.assign(el('span', 'part'), { textContent: text })); });
+  a.append(name, meta);
+  grip.title = 'Drag to move';
+  grip.onpointerdown = e => startDrag(e, li, 'note', row.id);
+  li.append(grip, a, action('ren', 'Rename', `Rename ${row.title}`, ICON.ren, () => rename(row)), action('del', 'Delete', `Delete ${row.title}`, ICON.del, () => remove(row)));
+  return li;
+}
+
+function folderItem(fid) {
+  const f = layout.folders[fid], li = el('li', 'folder' + (f.open ? '' : ' closed')), head = el('div', 'row fhead'), fold = el('button', 'fold'), grip = el('span', 'grip', ICON.grip);
+  li.dataset.folder = fid;
+  head.dataset.folder = fid;
+  fold.type = 'button'; fold.setAttribute('aria-expanded', String(f.open));
+  fold.innerHTML = ICON.chev + ICON.folder;
+  fold.append(Object.assign(el('span', 'name'), { textContent: f.name }), Object.assign(el('span', 'meta'), { textContent: plural(f.notes.length, 'note') }));
+  fold.onclick = () => { f.open = !f.open; render(); save(); };
+  grip.title = 'Drag to move';
+  grip.onpointerdown = e => startDrag(e, li, 'folder', fid);
+  head.append(grip, fold, action('ren', 'Rename folder', `Rename folder ${f.name}`, ICON.ren, () => renameFolder(fid)), action('del', 'Delete folder', `Delete folder ${f.name}`, ICON.del, () => removeFolder(fid)));
+  li.append(head);
+  if (f.open) {
+    const sub = el('ul', 'sub');
+    sub.dataset.folder = fid;
+    if (f.notes.length) sub.append(...f.notes.map(id => noteRow(notes.get(id), fid)));
+    else sub.append(Object.assign(el('li', 'hint'), { textContent: 'Empty. Drop notes on the folder name.' }));
+    li.append(sub);
+  }
+  return li;
+}
+
+function render() {
+  const list = $('list');
+  list.replaceChildren(...layout.order.map(e => e.startsWith('f:') ? folderItem(e.slice(2)) : noteRow(notes.get(e), null)), Object.assign(el('div'), { id: 'mark' }));
+  list.hidden = !layout.order.length; $('empty').hidden = !!notes.size;
+}
+
+$('newFolder').onclick = () => {
+  const name = prompt('Folder name', 'New folder');
+  if (name === null || !name.trim()) return;
+  const fid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  layout.folders[fid] = { name: name.trim(), open: true, notes: [] };
+  layout.order.unshift(folderKey(fid));
+  render(); save();
+};
+
+function renameFolder(fid) {
+  const f = layout.folders[fid], name = prompt('Folder name', f.name);
+  if (name === null || !name.trim()) return;
+  f.name = name.trim(); render(); save();
+}
+
+function removeFolder(fid) {
+  const f = layout.folders[fid];
+  if (f.notes.length && !confirm(`Delete the folder “${f.name}”? Its ${plural(f.notes.length, 'note')} move out of it; none are deleted.`)) return;
+  const at = layout.order.indexOf(folderKey(fid));
+  layout.order.splice(at, 1, ...f.notes);
+  delete layout.folders[fid];
+  render(); save();
+}
+
+// ---- Drag to reorder, by the grip on each row. Pointer events, so it works with touch too.
+// A drop is { into: folder id or '' for the top level, ref: the entry it goes next to, after }. A note dropped on
+// the middle of a folder row goes to the end of that folder.
+let drag = null;
+function startDrag(e, li, kind, id) {
+  if (e.button > 0) return;
+  e.preventDefault();
+  const rows = [...$('list').querySelectorAll('.row')].filter(r => !li.contains(r));
+  drag = { li, kind, id, y0: e.clientY, scroll0: scrollY, rows, drop: null };
+  li.classList.add('lifted'); document.body.classList.add('dragging');
+  const grip = e.currentTarget;
+  grip.setPointerCapture(e.pointerId);
+  grip.onpointermove = moveDrag; grip.onpointerup = grip.onpointercancel = endDrag;
+}
+
+function findDrop(y) {
+  const { rows, kind } = drag;
+  let r = rows.find(x => x.getBoundingClientRect().bottom > y) || rows[rows.length - 1];
+  if (!r) return null;
+  const box = r.getBoundingClientRect(), below = y > box.top + box.height / 2;
+  if (r.classList.contains('fhead')) {
+    const fid = r.dataset.folder, f = layout.folders[fid], edge = box.height * .3;
+    if (kind === 'folder') return { into: '', ref: folderKey(fid), after: below, line: below ? r.parentElement : r };
+    if (y < box.top + edge) return { into: '', ref: folderKey(fid), after: false, line: r };
+    const inside = f.notes.filter(n => n !== drag.id);
+    if (y > box.bottom - edge && f.open && inside.length) return { into: fid, ref: inside[0], after: false, line: drag.rows.find(x => x.dataset.id === inside[0]), indent: true };
+    if (y > box.bottom - edge && !f.open) return { into: '', ref: folderKey(fid), after: true, line: r.parentElement };
+    return { into: fid, ref: null, after: true, onto: r };
+  }
+  const parent = r.dataset.parent;
+  if (kind === 'folder' && parent) { const head = r.closest('.folder'); return { into: '', ref: folderKey(parent), after: true, line: head }; }
+  return { into: parent, ref: r.dataset.id, after: below, line: r, indent: !!parent };
+}
+
+function moveDrag(e) {
+  if (!drag) return;
+  if (e.clientY < 70) scrollBy(0, -14); else if (e.clientY > innerHeight - 70) scrollBy(0, 14);
+  drag.li.style.transform = `translateY(${e.clientY - drag.y0 + scrollY - drag.scroll0}px)`;
+  const d = drag.drop = findDrop(e.clientY), mark = $('mark'), list = $('list').getBoundingClientRect();
+  document.querySelectorAll('.into').forEach(x => x.classList.remove('into'));
+  mark.style.display = 'none';
+  if (!d) return;
+  if (d.onto) return d.onto.classList.add('into');
+  const box = d.line.getBoundingClientRect(), at = d.after ? box.bottom + 1 : box.top - 3;
+  Object.assign(mark.style, { display: 'block', top: `${at - list.top}px`, left: d.indent ? '2.1rem' : '0' });
+}
+
+function endDrag(e) {
+  if (!drag) return;
+  const { li, kind, id, drop } = drag;
+  e.currentTarget.onpointermove = e.currentTarget.onpointerup = e.currentTarget.onpointercancel = null;
+  drag = null;
+  li.classList.remove('lifted'); li.style.transform = ''; document.body.classList.remove('dragging');
+  $('mark').style.display = 'none';
+  document.querySelectorAll('.into').forEach(x => x.classList.remove('into'));
+  if (!drop || e.type === 'pointercancel') return;
+  const key = kind === 'folder' ? folderKey(id) : id;
+  const lists = [layout.order, ...Object.values(layout.folders).map(f => f.notes)];
+  for (const l of lists) { const i = l.indexOf(key); if (i >= 0) l.splice(i, 1); }
+  const target = drop.into ? layout.folders[drop.into].notes : layout.order;
+  let at = drop.ref === null ? target.length : target.indexOf(drop.ref);
+  if (at < 0) at = target.length; else if (drop.ref !== null && drop.after) at++;
+  target.splice(at, 0, key);
+  if (drop.into) layout.folders[drop.into].open = true;
+  render(); save();
 }
 
 async function rename(row) {
@@ -136,6 +309,7 @@ async function remove(row) {
   const res = await fetch(`/api/notes/${row.id}`, { method: 'DELETE', headers: { 'X-Concepts-Action': '1' } });
   if (!res.ok) return say('That note couldn’t be deleted. Try again.', true);
   say(`Deleted ${row.title}.`);
+  notes.delete(row.id); normalize(); await save();
   refresh();
 }
 

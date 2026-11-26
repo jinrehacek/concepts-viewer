@@ -8,6 +8,7 @@ import concepts
 DATA = os.environ.get('DATA_DIR', '/data')
 NOTES = f'{DATA}/notes'
 TMP = f'{DATA}/tmp'
+LIBRARY = f'{DATA}/library.json'  # folders and the order of the notes list
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 MAX_UPLOAD = int(os.environ.get('MAX_UPLOAD_BYTES', 2 * 2**30))
 MAX_EDITS = 64 * 2**20
@@ -83,6 +84,22 @@ def upgrade_notes():
             print(f'upgraded {ident}', flush=True)
         except Exception:
             traceback.print_exc()
+
+
+def clean_library(lib):
+    """Folders hold notes, one level deep; order lists note ids and 'f:<folder id>' at the top level."""
+    folders = {}
+    for fid, f in list(lib.get('folders', {}).items())[:500]:
+        if not re.fullmatch(r'[0-9a-z]{1,24}', str(fid)):
+            raise ValueError
+        notes = [str(n) for n in f.get('notes', [])[:5000] if re.fullmatch(ID, str(n))]
+        folders[str(fid)] = dict(name=' '.join(str(f.get('name', '')).split())[:80] or 'Folder', open=bool(f.get('open', True)), notes=notes)
+    order = []
+    for e in lib.get('order', [])[:5000]:
+        e = str(e)
+        if re.fullmatch(ID, e) or (e.startswith('f:') and e[2:] in folders):
+            order.append(e)
+    return dict(order=order, folders=folders)
 
 
 def clean_edits(edits):
@@ -169,6 +186,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, dict(ok=True))
         if path == '/api/notes':
             return self.json(200, library())
+        if path == '/api/library':
+            if not os.path.exists(LIBRARY):
+                return self.json(200, dict(order=[], folders={}))
+            return self.file(LIBRARY, 'application/json')
         m = re.fullmatch(rf'/n/({ID})(/.*)?', path)
         if not m:
             return self.json(404, dict(error='Not found.'))
@@ -244,8 +265,10 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(work, ignore_errors=True)
 
     def do_PUT(self):
-        """Store moved strokes beside the note. The note's own data is never rewritten."""
+        """Store moved strokes beside the note, or the notes list layout. The note's own data is never rewritten."""
         self.unread_body = True
+        if self.path == '/api/library':
+            return self.put_library()
         m = re.fullmatch(rf'/api/notes/({ID})/edits', self.path)
         if not m:
             return self.json(404, dict(error='Not found.'))
@@ -270,6 +293,24 @@ class Handler(BaseHTTPRequestHandler):
         with open(tmp, 'w') as f:
             json.dump(clean, f, separators=(',', ':'))
         os.replace(tmp, f'{target}/edits.json')
+        self.json(200, dict(ok=True))
+
+    def put_library(self):
+        if not self.guarded():
+            return
+        try:
+            size = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            return self.json(411, dict(error='Size is missing.'))
+        if size > 4 * 2**20:
+            return self.json(413, dict(error='Too many folders to save.'))
+        body = self.rfile.read(size)
+        self.unread_body = False
+        try:
+            clean = clean_library(json.loads(body))
+        except (ValueError, TypeError, AttributeError):
+            return self.json(400, dict(error='That layout couldn’t be read.'))
+        write_json(LIBRARY, clean)
         self.json(200, dict(ok=True))
 
     def do_PATCH(self):

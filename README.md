@@ -40,6 +40,8 @@ Airbrush softness and brush textures aren't reproduced. See-through strokes and 
 
 - **Sections**: headings are found in the browser from underlines of the same colour and larger writing, so any file works. Highlights are ignored.
 - **Rename** from the notes list. The name survives uploading the file again.
+- **Folders and order**: drag a note or folder by its grip to reorder, or drop a note on a folder's name to file it.
+  The layout lives in `data/library.json`; new uploads appear at the top.
 - **Focus**: show, hide or solo each ink colour and the pasted images. Colours with the same name merge; highlights stay separate from pen ink.
 - **Time machine**: replays strokes by timestamp, with the camera following the pen.
 - **Edit**: pen, marker, select, move, resize, rotate, recolour, duplicate, delete, undo and redo.
