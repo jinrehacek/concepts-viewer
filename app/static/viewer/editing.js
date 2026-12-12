@@ -1,0 +1,203 @@
+import { $, view, toast, archived, canvas } from './boot.js';
+import { save, saves } from './persistence.js';
+import { rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk } from './geometry.js';
+import { STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
+import { uploadSpan } from './renderer.js';
+import { images, hiddenImages, moveQuad, imageBox } from './images.js';
+import { dirty, vis, measureAll, stop } from './camera.js';
+import { closePanels } from './panels.js';
+
+// ---- Editing. Changes are saved beside the note, never written into it.
+const SWATCHES = [0xff000000, 0xffbd5e18, 0xff46b045, 0xff2233ff];
+let inkColor = SWATCHES[0];
+const undoStack = [], redoStack = [];
+const syncHistory = () => { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; };
+const run = cmd => { cmd.do(); undoStack.push(cmd); redoStack.length = 0; syncHistory(); save(); };
+const undo = () => { const c = undoStack.pop(); if (!c) return; setSelection([], []); c.undo(); redoStack.push(c); syncHistory(); save(); };
+const redo = () => { const c = redoStack.pop(); if (!c) return; setSelection([], []); c.do(); undoStack.push(c); syncHistory(); save(); };
+$('undo').onclick = undo; $('redo').onclick = redo;
+
+const flag = (s, value) => {
+  let lo = Infinity, hi = 0;
+  for (const [start, count] of [rangeMain[s], rangeLite[s]]) {
+    for (let i = 0; i < count; i++) { const b = (start + i) * STRIDE + 7; ints[b] = (ints[b] & 0xff) | value << 8; }
+    lo = Math.min(lo, start); hi = Math.max(hi, start + count);
+  }
+  return [lo, hi];
+};
+const flagAll = (list, value) => {
+  let lo = Infinity, hi = 0;
+  for (const s of list) { const [a, b] = flag(s, value); lo = Math.min(lo, a); hi = Math.max(hi, b); allChunks[chunkOf[s]].sel = value === SELECTED; }
+  if (hi > lo) uploadSpan(lo, hi);
+};
+const measureSelection = () => {
+  if (!view.selS.length && !view.selI.length) { view.selBox = null; return; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of view.selS) { x0 = Math.min(x0, boxes[4 * s]); y0 = Math.min(y0, boxes[4 * s + 1]); x1 = Math.max(x1, boxes[4 * s + 2]); y1 = Math.max(y1, boxes[4 * s + 3]); }
+  for (const i of view.selI) { const m = images[i]; x0 = Math.min(x0, m.x0); y0 = Math.min(y0, m.y0); x1 = Math.max(x1, m.x1); y1 = Math.max(y1, m.y1); }
+  view.selBox = [x0, y0, x1, y1];
+};
+const syncStrip = () => {
+  const hasSel = !!view.selBox, pen = view.tool !== 'select';
+  $('strip').hidden = !view.editing || !(hasSel || pen); $('selTools').hidden = !hasSel;
+  const shown = view.selS.length ? colors[view.selS[0]] : inkColor;
+  document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', (+b.dataset.c & 0xffffff) === (shown & 0xffffff)));
+};
+function setSelection(strokes, imgs) {
+  flagAll(view.selS, 0); allChunks.forEach(c => { c.sel = false; });
+  images.forEach(im => { im.sel = false; });
+  view.selS = strokes; view.selI = imgs;
+  flagAll(view.selS, SELECTED);
+  view.selI.forEach(i => { images[i].sel = true; });
+  measureSelection(); syncStrip(); dirty();
+}
+const shownNow = s => !hidden.has(s) && vis[pal[s]] > .5;
+const inPolygon = (x, y, poly) => {
+  let inside = false;
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const yi = poly[i + 1], yj = poly[j + 1];
+    if ((yi > y) !== (yj > y) && x < (poly[j] - poly[i]) * (y - yi) / (yj - yi) + poly[i]) inside = !inside;
+  }
+  return inside;
+};
+const selectInside = (poly, add) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < poly.length; i += 2) { x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]); y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]); }
+  const picked = add ? new Set(view.selS) : new Set(), pickedI = add ? new Set(view.selI) : new Set();
+  for (let s = 0; s < strokeCount(); s++) {
+    if (!shownNow(s) || boxes[4 * s] > x1 || boxes[4 * s + 2] < x0 || boxes[4 * s + 1] > y1 || boxes[4 * s + 3] < y0) continue;
+    const o = offsets[s], n = counts[s], step = Math.max(1, Math.floor(n / 8));
+    let hits = 0, tried = 0;
+    for (let i = 0; i < n; i += step, tried++) if (inPolygon(P[2 * (o + i)], P[2 * (o + i) + 1], poly)) hits++;
+    if (hits * 2 >= tried) picked.add(s);
+  }
+  images.forEach((im, i) => { if (!hiddenImages.has(i) && inPolygon((im.x0 + im.x1) / 2, (im.y0 + im.y1) / 2, poly)) pickedI.add(i); });
+  setSelection([...picked], [...pickedI]);
+  if (!view.selBox) toast('Nothing inside that loop. Draw around the writing.');
+};
+const strokeAt = (x, y) => {
+  const reach = 12 / view.z;
+  let best = -1, bestD = reach;
+  for (let s = 0; s < strokeCount(); s++) {
+    if (!shownNow(s) || boxes[4 * s] - reach > x || boxes[4 * s + 2] + reach < x || boxes[4 * s + 1] - reach > y || boxes[4 * s + 3] + reach < y) continue;
+    for (let i = offsets[s], e = i + counts[s]; i < e; i++) { const d = Math.hypot(P[2 * i] - x, P[2 * i + 1] - y) - widths[s] / 2; if (d < bestD) { bestD = d; best = s; } }
+  }
+  return best;
+};
+const applyMatrix = (strokes, imgs, m) => {
+  const k = scaleOf(m);
+  let lo = Infinity, hi = 0;
+  for (const s of strokes) {
+    movePoints(s, m); widths[s] *= k; dashes[s] *= k;
+    for (const [start, count] of [rangeMain[s], rangeLite[s]]) {
+      for (let i = 0; i < count; i++) {
+        const b = (start + i) * STRIDE, x0 = data[b], y0 = data[b + 1], x1 = data[b + 2], y1 = data[b + 3];
+        data[b] = m[0] * x0 + m[2] * y0 + m[4]; data[b + 1] = m[1] * x0 + m[3] * y0 + m[5];
+        data[b + 2] = m[0] * x1 + m[2] * y1 + m[4]; data[b + 3] = m[1] * x1 + m[3] * y1 + m[5]; data[b + 4] *= k;
+      }
+      lo = Math.min(lo, start); hi = Math.max(hi, start + count);
+    }
+    measureStroke(s);
+    const c = allChunks[chunkOf[s]], q = 4 * s;
+    c.x0 = Math.min(c.x0, boxes[q]); c.y0 = Math.min(c.y0, boxes[q + 1]); c.x1 = Math.max(c.x1, boxes[q + 2]); c.y1 = Math.max(c.y1, boxes[q + 3]);
+    if (s < N0) cum.strokes.set(s, mul(m, cum.strokes.get(s) || identity));
+  }
+  for (const i of imgs) { moveQuad(images[i].flat, m); imageBox(images[i]); cum.images.set(i, mul(m, cum.images.get(i) || identity)); }
+  if (hi > lo) uploadSpan(lo, hi);
+  layoutChanged();
+};
+const layoutChanged = () => { measureAll(); view.miniDirty = true; view.sectionsStale = true; dirty(); };
+const setHidden = (strokes, imgs, on) => {
+  let lo = Infinity, hi = 0;
+  for (const s of strokes) { if (on) hidden.add(s); else hidden.delete(s); const [a, b] = flag(s, on ? HIDDEN : 0); lo = Math.min(lo, a); hi = Math.max(hi, b); }
+  for (const i of imgs) { if (on) hiddenImages.add(i); else hiddenImages.delete(i); }
+  if (hi > lo) uploadSpan(lo, hi);
+  layoutChanged();
+};
+const paint = (strokes, values) => {
+  let lo = Infinity, hi = 0;
+  strokes.forEach((s, n) => {
+    const c = values[n];
+    colors[s] = c; if (s < N0) recolored.add(s);
+    paletteTotal[pal[s]]--; pal[s] = paletteOf(s); paletteTotal[pal[s]]++;
+    for (const [start, count] of [rangeMain[s], rangeLite[s]]) {
+      for (let i = 0; i < count; i++) { const b = (start + i) * STRIDE; ints[b + 5] = c; ints[b + 7] = (ints[b + 7] & 0xff00) | pal[s]; }
+      lo = Math.min(lo, start); hi = Math.max(hi, start + count);
+    }
+  });
+  if (hi > lo) uploadSpan(lo, hi);
+  view.miniDirty = true; dirty();
+};
+// New strokes go at the end of the instance data, as a chunk of their own.
+const appendStroke = (pts, width, color, flags, dash, scale) => {
+  const s = addRecord(pts, width, color, flags, dash, Math.max(lastWrite(), 0), scale);
+  rank[s] = byTime.length; byTime.push(s);
+  const p = paletteOf(s); pal[s] = p; paletteTotal[p]++;
+  measureStroke(s);
+  const start = used / STRIDE, id = allChunks.length;
+  chunkOf[s] = id; emitMain(s);
+  const lite = used / STRIDE;
+  emitLite(s);
+  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s));
+  uploadSpan(start, used / STRIDE);
+  layoutChanged();
+  return s;
+};
+
+function setEditing(on) {
+  if (archived) return;
+  view.editing = on;
+  if (!on) { setSelection([], []); setTool('select'); }
+  stop();
+  canvas.classList.toggle('pick', on);
+  $('view').hidden = on; $('edit').hidden = !on;
+  if (on) { closePanels(); toast('Circle or tap to select. Two fingers look around.'); }
+  syncStrip();
+}
+function setTool(name) {
+  view.tool = name;
+  document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === name));
+  if (name !== 'select') setSelection([], []);
+  syncStrip();
+}
+$('pick').onclick = () => setEditing(true);
+$('done').onclick = () => setEditing(false);
+document.querySelectorAll('.tool').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
+$('swatches').replaceChildren(...SWATCHES.map(c => {
+  const b = document.createElement('button'), dot = document.createElement('i');
+  b.className = 'swatch'; b.dataset.c = c; b.setAttribute('aria-label', colorName(c & 0xffffff));
+  dot.style.background = `rgb(${c & 255},${c >> 8 & 255},${c >> 16 & 255})`; b.append(dot);
+  b.onclick = () => {
+    if (view.selS.length) {
+      const list = view.selS.slice(), old = list.map(s => colors[s]), next = list.map((s, i) => (c & 0xffffff) | (old[i] & 0xff000000));
+      run({ do: () => paint(list, next), undo: () => paint(list, old) });
+    } else inkColor = c;
+    syncStrip();
+  };
+  return b;
+}));
+const removeSelection = () => {
+  const list = view.selS.slice(), imgs = view.selI.slice();
+  setSelection([], []);
+  run({ do: () => setHidden(list, imgs, true), undo: () => setHidden(list, imgs, false) });
+};
+const duplicateSelection = () => {
+  if (!view.selS.length) return toast('Pasted images can’t be duplicated yet.');
+  const gap = 34 / view.z, made = [];
+  for (const s of view.selS) {
+    const o = offsets[s], pts = Array.from(P.subarray(2 * o, 2 * (o + counts[s])));
+    for (let i = 0; i < pts.length; i += 2) { pts[i] += gap; pts[i + 1] += gap; }
+    made.push(appendStroke(pts, widths[s], colors[s], straight[s], dashes[s], Q.slice(o, o + counts[s])));
+  }
+  const cmd = { do: () => setHidden(made, [], false), undo: () => setHidden(made, [], true) };
+  undoStack.push(cmd); redoStack.length = 0; syncHistory(); save();
+  setSelection(made, []);
+};
+$('del').onclick = removeSelection;
+$('dup').onclick = duplicateSelection;
+$('reset').onclick = async () => {
+  if (!confirm('Put everything back as uploaded? This removes all your moves, colours, deletions and new ink.')) return;
+  if (await saves.reset()) location.reload();
+};
+
+export { run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection };

@@ -1,0 +1,97 @@
+import { nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL } from './document.js';
+
+// ---- Instances: each stroke becomes short capsules, in a detailed and a zoomed-out version.
+let cap = Math.max(1, nPts0) * 3 * STRIDE, data = new Float32Array(cap), ints = new Uint32Array(data.buffer), used = 0;
+const emit = (x0, y0, x1, y1, r, c, ord, meta) => {
+  if (used + STRIDE > cap) { const d = new Float32Array(cap *= 2); d.set(data); data = d; ints = new Uint32Array(d.buffer); }
+  data[used] = x0; data[used + 1] = y0; data[used + 2] = x1; data[used + 3] = y1; data[used + 4] = r; ints[used + 5] = c; data[used + 6] = ord; ints[used + 7] = meta;
+  used += STRIDE;
+};
+const fx = [], fy = [], fw = [];
+// The app's own curve: quadratic pieces between point midpoints, with each point as the control.
+// The pressure width factor (fw) follows the same curve.
+const flatten = s => {
+  const o = offsets[s], n = counts[s];
+  fx.length = fy.length = fw.length = 0;
+  const X = i => P[2 * (o + i)], Y = i => P[2 * (o + i) + 1], F = i => Q[o + i] / 128;
+  if (straight[s] & STRAIGHT || n < 3) { for (let i = 0; i < n; i++) { fx.push(X(i)); fy.push(Y(i)); fw.push(F(i)); } return; }
+  fx.push(X(0)); fy.push(Y(0)); fw.push(F(0));
+  for (let i = 1; i < n - 1; i++) {
+    const ax = i === 1 ? X(0) : (X(i - 1) + X(i)) / 2, ay = i === 1 ? Y(0) : (Y(i - 1) + Y(i)) / 2, aw = i === 1 ? F(0) : (F(i - 1) + F(i)) / 2;
+    const bx = i === n - 2 ? X(n - 1) : (X(i) + X(i + 1)) / 2, by = i === n - 2 ? Y(n - 1) : (Y(i) + Y(i + 1)) / 2, bw = i === n - 2 ? F(n - 1) : (F(i) + F(i + 1)) / 2;
+    const qx = X(i), qy = Y(i), qw = F(i), k = Math.min(MAX_SUB, Math.ceil((Math.hypot(qx - ax, qy - ay) + Math.hypot(bx - qx, by - qy)) / STEP) || 1);
+    for (let j = 1; j <= k; j++) {
+      const t = j / k, u = 1 - t;
+      fx.push(u * u * ax + 2 * u * t * qx + t * t * bx); fy.push(u * u * ay + 2 * u * t * qy + t * t * by); fw.push(u * u * aw + 2 * u * t * qw + t * t * bw);
+    }
+  }
+};
+const metaOf = s => pal[s] | (hidden.has(s) ? HIDDEN : 0) << 8;
+const emitDots = (s, r, c, ord, meta) => {
+  const gap = dashes[s];
+  let next = 0;
+  for (let i = 0; i + 1 < fx.length; i++) {
+    const ax = fx[i], ay = fy[i], dx = fx[i + 1] - ax, dy = fy[i + 1] - ay, len = Math.hypot(dx, dy);
+    while (next <= len && len > 0) { const x = ax + dx * next / len, y = ay + dy * next / len; emit(x, y, x, y, r, c, ord, meta); next += gap; }
+    next -= len;
+  }
+  if (fx.length === 1) emit(fx[0], fy[0], fx[0], fy[0], r, c, ord, meta);
+};
+const rangeMain = [], rangeLite = [], chunkOf = [];
+const emitMain = s => {
+  const r = widths[s] / 2, c = colors[s], ord = rank[s], meta = metaOf(s), start = used / STRIDE;
+  flatten(s);
+  if (dashes[s]) emitDots(s, r, c, ord, meta);
+  else if (fx.length === 1) emit(fx[0], fy[0], fx[0], fy[0], r * fw[0], c, ord, meta);
+  else for (let i = 0; i + 1 < fx.length; i++) emit(fx[i], fy[i], fx[i + 1], fy[i + 1], r * (fw[i] + fw[i + 1]) / 2, c, ord, meta);
+  rangeMain[s] = [start, used / STRIDE - start];
+};
+// Points closer than LOD_GAP land on the same pixel when zoomed out.
+const emitLite = s => {
+  const o = offsets[s], n = counts[s], r = widths[s] / 2, c = colors[s], ord = rank[s], meta = metaOf(s), start = used / STRIDE;
+  if (dashes[s]) { flatten(s); emitDots(s, r, c, ord, meta); }
+  else {
+    let lx = P[2 * o], ly = P[2 * o + 1], lw = Q[o] / 128;
+    if (n === 1) emit(lx, ly, lx, ly, r * lw, c, ord, meta);
+    for (let i = 1; i < n; i++) {
+      const x = P[2 * (o + i)], y = P[2 * (o + i) + 1], w = Q[o + i] / 128;
+      if (i === n - 1 || straight[s] & STRAIGHT || Math.hypot(x - lx, y - ly) >= LOD_GAP) { emit(lx, ly, x, y, r * (lw + w) / 2, c, ord, meta); lx = x; ly = y; lw = w; }
+    }
+  }
+  rangeLite[s] = [start, used / STRIDE - start];
+};
+const boxes = [];
+const measureStroke = s => {
+  const r = widths[s] / 2 * PRESSURE_ROOM;
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (let i = offsets[s], e = i + counts[s]; i < e; i++) { const x = P[2 * i], y = P[2 * i + 1]; a = Math.min(a, x - r); b = Math.min(b, y - r); c = Math.max(c, x + r); d = Math.max(d, y + r); }
+  boxes[4 * s] = a; boxes[4 * s + 1] = b; boxes[4 * s + 2] = c; boxes[4 * s + 3] = d;
+};
+const prepStart = performance.now();
+for (let s = 0; s < strokeCount(); s++) measureStroke(s);
+
+// Opaque ink shares a pass. Each see-through or highlighter colour gets its own, so overlapping segments don't darken.
+const chunks = [], glass = new Map(), allChunks = [];
+const placeChunk = (chunk, see) => {
+  chunk.sel = false; allChunks.push(chunk);
+  if (see) { if (!glass.has(see)) glass.set(see, []); glass.get(see).push(chunk); } else chunks.push(chunk);
+};
+{
+  const groups = new Map();
+  for (let s = 0; s < strokeCount(); s++) {
+    const see = washOf(s), k = see + ':' + Math.floor(boxes[4 * s] / CELL) + ':' + Math.floor(boxes[4 * s + 1] / CELL);
+    if (!groups.has(k)) groups.set(k, { see, list: [] });
+    groups.get(k).list.push(s);
+  }
+  for (const { see, list } of groups.values()) {
+    const start = used / STRIDE, id = allChunks.length;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of list) { x0 = Math.min(x0, boxes[4 * s]); y0 = Math.min(y0, boxes[4 * s + 1]); x1 = Math.max(x1, boxes[4 * s + 2]); y1 = Math.max(y1, boxes[4 * s + 3]); chunkOf[s] = id; emitMain(s); }
+    const lite = used / STRIDE;
+    for (const s of list) emitLite(s);
+    placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0, y0, x1, y1 }, see);
+  }
+}
+const prepMs = Math.round(performance.now() - prepStart);
+
+export { used, data, boxes, glass, chunks, rangeMain, rangeLite, ints, allChunks, chunkOf, measureStroke, emitMain, emitLite, placeChunk, prepMs };

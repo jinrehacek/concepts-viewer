@@ -1,0 +1,106 @@
+"""Revision-aware saves shared by all transports."""
+import json, os, re
+
+from storage import edits_lock, write_json
+
+KEEP_REVISIONS = 50  # past edit states kept per note, in history/, to merge saves that crossed
+
+
+def clean_edits(edits):
+    """Keep only the shapes the viewer writes, as plain numbers."""
+    def matrix(v):
+        if len(v) not in (2, 6):
+            raise ValueError
+        return [float(x) for x in v]
+    clean = {kind: {str(int(k)): matrix(v) for k, v in edits.get(kind, {}).items()} for kind in ('strokes', 'images')}
+    clean['hidden'] = sorted({int(x) for x in edits.get('hidden', [])})
+    clean['hiddenImages'] = sorted({int(x) for x in edits.get('hiddenImages', [])})
+    clean['colors'] = {str(int(k)): int(v) & 0xFFFFFFFF for k, v in edits.get('colors', {}).items()}
+    clean['ink'] = [dict(id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
+                    for i in edits.get('ink', [])]
+    ids = [i['id'] for i in clean['ink']]
+    if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-zA-Z0-9-]{1,80}', k) for k in ids):
+        raise ValueError
+    return clean
+
+
+def merge_edits(base, mine, theirs):
+    """Three-way merge of edit states: what this save changed since base, applied on top of what's stored now.
+    Where both sides moved or recoloured the same item, this save wins."""
+    out = {}
+    for kind in ('strokes', 'images', 'colors'):
+        b, m = base.get(kind, {}), mine.get(kind, {})
+        merged = dict(theirs.get(kind, {}))
+        for k in b.keys() | m.keys():
+            if m.get(k) != b.get(k):
+                if k in m:
+                    merged[k] = m[k]
+                else:
+                    merged.pop(k, None)
+        out[kind] = merged
+    for kind in ('hidden', 'hiddenImages'):
+        b, m, t = set(base.get(kind, [])), set(mine.get(kind, [])), set(theirs.get(kind, []))
+        out[kind] = sorted((t | (m - b)) - (b - m))
+
+    before, after, merged = ({i['id']: i for i in state.get('ink', [])} for state in (base, mine, theirs))
+    for key in before.keys() - after.keys():
+        merged.pop(key, None)
+    for key, stroke in after.items():
+        if before.get(key) != stroke:
+            merged[key] = stroke
+    out['ink'] = list(merged.values())
+    return out
+
+
+class Conflict(Exception):
+    pass
+
+
+def read_edits(target):
+    try:
+        with open(f'{target}/edits.json') as f:
+            state = json.load(f)
+    except FileNotFoundError:
+        return {}
+    # Pre-ID files get the same identifiers in all tabs until the next save.
+    for index, stroke in enumerate(state.get('ink', [])):
+        stroke.setdefault('id', f'legacy-{index}')
+    return state
+
+
+def save_edits(target, mine, base_rev, drawing, continuation=False):
+    with edits_lock:
+        with open(f'{target}/notes.json') as f:
+            meta = json.load(f)
+            if not drawing or drawing != meta.get('generation', meta.get('fingerprint')):
+                raise Conflict('replaced')
+        current = read_edits(target)
+        rev = current.pop('rev', 0)
+        history = f'{target}/history'
+        os.makedirs(history, exist_ok=True)
+        if not os.path.exists(f'{history}/{rev}.json'):
+            write_json(f'{history}/{rev}.json', current)
+        result = mine
+        if continuation or base_rev != rev:
+            # After a merge, queued edits are relative to the sender's previous
+            # snapshot. They have not yet seen the other tab's changes.
+            suffix = '.local' if continuation else ''
+            try:
+                with open(f'{history}/{base_rev}{suffix}.json') as f:
+                    base = json.load(f)
+            except FileNotFoundError:
+                raise Conflict('expired')
+            if any('id' not in stroke for stroke in base.get('ink', [])):
+                raise Conflict('expired')
+            result = merge_edits(base, mine, current)
+        rev += 1
+        merged = result != mine
+        if merged:
+            write_json(f'{history}/{rev}.local.json', mine)
+        write_json(f'{history}/{rev}.json', result)
+        write_json(f'{target}/edits.json', dict(result, rev=rev))
+        for name in os.listdir(history):
+            match = re.fullmatch(r'(\d+)(?:\.local)?\.json', name)
+            if match and int(match[1]) <= rev - KEEP_REVISIONS:
+                os.remove(f'{history}/{name}')
+        return rev, merged

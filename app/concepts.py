@@ -1,14 +1,11 @@
 """Read Concepts .concepts files (Android/Windows) and export them for the web viewer."""
-import gzip, hashlib, io, json, math, os, re, struct, uuid, zipfile
-from array import array
+import math, re, struct, uuid, zipfile
 
 import msgpack
-import pypdfium2 as pdfium
 from msgpack import ExtType
 
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 IMAGE_TYPES = {'png', 'jpg', 'jpeg', 'webp', 'gif'}
-FORMAT = 5  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
 DOTTED_TOOL = 6
 # Pen pressure widens or thins a stroke within this range of its stored width. The stored width is what the
 # app shows at typical pressure, so the range stays narrow. Speed never changes the width.
@@ -19,8 +16,7 @@ PRESSURE_MID = 0.29
 HIGHLIGHTER = bytes.fromhex('a3ace4327d154464823c4294e38155a2')
 DOT_SPACING = 2.4  # centre to centre, in stroke widths
 MAX_MEMBER = 4 * 2**30
-PDF_MAX_PX = 2048  # longest side of a rendered PDF page; bounds GPU memory on phones
-PDF_MIN_PX = 800
+# A placed PDF page renders at PDF_PX_PER_UNIT pixels per canvas unit, so it stays sharp when zoomed in, within
 UNPACK = dict(raw=False, strict_map_key=False, max_bin_len=2**31 - 1, max_str_len=2**31 - 1,
               max_array_len=2**31 - 1, max_map_len=2**31 - 1, max_ext_len=2**31 - 1)
 
@@ -136,7 +132,7 @@ class Note:
         if d[5] is True and len(pts) > 2:
             pts.append(pts[0])
             scale.append(scale[0])
-        self.strokes.append(dict(pts=pts, scale=scale, width=width, straight=straight, wash=wash, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
+        self.strokes.append(dict(brush=brush, tool=tool, raw_points=buf, dynamics=d[4], pts=pts, scale=scale, width=width, straight=straight, wash=wash, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
                                  rgba=(*rgba[:3], rgba[3] * opacity), time=head_time(head)))
 
     def add_image(self, body, parent, names):
@@ -145,12 +141,12 @@ class Note:
         ext = member.rsplit('.', 1)[1].lower() if member else ''
         page = None
         if ext == 'pdf':
-            # A placed PDF page: body[3] is the 0-based page number and body[4] the size. It renders as a JPEG at export.
+            # A placed PDF page: body[3] is the 0-based page number and body[4] the size. It's rendered at export.
             page, size, uv = body[3], body[4], [0.0, 0.0, 1.0, 1.0]
             if not isinstance(page, int):
                 self.pdf_missing += 1
                 return
-            name = f'{uuid.uuid5(uuid.NAMESPACE_URL, f"{rid}/{page}")}.jpg'
+            name = str(uuid.uuid5(uuid.NAMESPACE_URL, f'{rid}/{page}'))  # render_page adds the extension
         elif ext in IMAGE_TYPES:
             size, uv, name = body[3], list(struct.unpack('<4f', body[4].data)), f'{rid}.{ext}'
         else:
@@ -204,10 +200,20 @@ def read_member(z, name):
 
 
 def load(path):
+    """Decode a drawing without a web server or PDF renderer."""
+    with open_archive(path) as archive:
+        return decode(archive)
+
+
+def open_archive(path):
     try:
         z = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError):
         raise ConceptsError('This isn’t a Concepts file. Upload a .concepts file exported from Concepts.')
+    return z
+
+
+def decode(z):
     names = z.namelist()
     if 'Strokes.plist' in names:
         raise ConceptsError('iPad .concept files aren’t supported. Upload a .concepts file from Android or Windows.')
@@ -231,90 +237,4 @@ def load(path):
             note.skipped += 1
     if not note.strokes and not note.images and not note.pdf_missing:
         raise ConceptsError('No strokes or images were found in this file.')
-    return z, note
-
-
-def render_page(z, docs, im, dest):
-    """Rasterise one placed PDF page to dest. Returns False when the page can't be read."""
-    if os.path.exists(dest):  # the same page placed twice
-        return True
-    try:
-        if im['member'] not in docs:
-            docs[im['member']] = pdfium.PdfDocument(read_member(z, im['member']))
-        doc = docs[im['member']]
-        if not 0 <= im['page'] < len(doc):
-            return False
-        pg = doc[im['page']]
-        xs = [p[0] for p in im['quad']]
-        ys = [p[1] for p in im['quad']]
-        # Size from how large the page sits on the canvas, so small thumbnails stay cheap.
-        target = min(PDF_MAX_PX, max(PDF_MIN_PX, max(max(xs) - min(xs), max(ys) - min(ys))))
-        pw, ph = pg.get_size()
-        img = pg.render(scale=target / max(pw, ph), fill_color=(255, 255, 255, 255)).to_pil().convert('RGB')
-        img.save(dest, 'JPEG', quality=85, optimize=True)
-        return True
-    except (pdfium.PdfiumError, ConceptsError, OSError, ValueError, KeyError):
-        return False
-
-
-def export(path, title, out):
-    """Write notes.json, notes.bin and images/ to out. Returns the note's stable id."""
-    z, note = load(path)
-    meta = {}
-    if 'metadata.json' in z.namelist():
-        try:
-            meta = json.loads(read_member(z, 'metadata.json'))
-        except ValueError:
-            pass
-    ident = str(meta.get('identifier', ''))
-    if not re.fullmatch(r'[0-9a-fA-F-]{36}', ident):
-        with open(path, 'rb') as f:
-            ident = hashlib.sha256(f.read(1 << 20)).hexdigest()[:32]
-    bg = meta.get('backgroundSolidColor', '#F9F9F9')
-    bg = bg if re.fullmatch(r'#[0-9a-fA-F]{6}', str(bg)) else '#F9F9F9'
-
-    os.makedirs(f'{out}/images')
-    known = [s['time'] for s in note.strokes if s['time']] + [im['time'] for im in note.images if im['time']]
-    t0 = min(known) if known else 0
-    widths, colors, counts, flags, dashes, times, pts, scales = (array('f'), array('I'), array('I'), array('I'), array('f'), array('f'), array('f'), array('B'))
-    x0 = y0 = math.inf
-    x1 = y1 = -math.inf
-    for s in note.strokes:
-        r, g, b, a = (min(255, max(0, round(c * 255))) for c in s['rgba'])
-        widths.append(s['width'])
-        colors.append(r | g << 8 | b << 16 | a << 24)
-        counts.append(len(s['pts']))
-        flags.append((1 if s['straight'] else 0) | (2 if s['wash'] else 0))
-        dashes.append(s['dash'])
-        times.append((s['time'] or t0) - t0)
-        scales.extend(round(v * 128) for v in s['scale'])  # width factor per point, 128 = 1
-        for x, y in s['pts']:
-            pts.extend((x, y))
-            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
-    images = []
-    pdfs, pdf_pages = {}, 0
-    for im in note.images:
-        if im['page'] is None:
-            with open(f'{out}/images/{im["name"]}', 'wb') as f:
-                f.write(read_member(z, im['member']))
-        elif not render_page(z, pdfs, im, f'{out}/images/{im["name"]}'):
-            note.pdf_missing += 1
-            continue
-        else:
-            pdf_pages += 1
-        for x, y in im['quad']:
-            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
-        images.append(dict(src=f'images/{im["name"]}', quad=[[round(v, 2) for v in p] for p in im['quad']], uv=im['uv'], t=(im['time'] or t0) - t0))
-
-    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts, scales))
-    with open(f'{out}/notes.bin', 'wb') as f:
-        f.write(blob)
-    with open(f'{out}/notes.bin.gz', 'wb') as f:
-        f.write(gzip.compress(blob, 6))
-    manifest = dict(format=FORMAT, id=ident, title=title, bg=bg, bounds=[x0, y0, x1, y1], images=images, t0=t0,
-                    fingerprint=hashlib.sha256(read_member(z, 'tree.pack')).hexdigest(), modified=meta.get('modificationTime'),
-                    stats=dict(strokes=len(note.strokes), points=len(pts) // 2, images=len(images),
-                               skipped=note.skipped, pdfPages=pdf_pages, pdfMissing=note.pdf_missing, hiddenLayers=note.hidden_layers))
-    with open(f'{out}/notes.json', 'w') as f:
-        json.dump(manifest, f, separators=(',', ':'))
-    return ident
+    return note

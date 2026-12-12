@@ -1,0 +1,50 @@
+import { manifest, view, edits, toast, archived } from './boot.js';
+import { N0, strokeCount, hidden, offsets, inkIds, P, counts, widths, colors, straight, STRAIGHT, WASH, times, cum, recolored } from './document.js';
+import { hiddenImages } from './images.js';
+import { createSaveQueue } from './queue.js';
+
+const REJOIN = 'concepts-rejoin';
+const reloadMerged = () => {
+  try { sessionStorage.setItem(REJOIN, JSON.stringify({ id: manifest.id, editing: view.editing })); } catch {}
+  location.reload();
+};
+const packMatrix = m => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 ? [m[4], m[5]] : m;
+const isIdentity = m => Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[4]) < 1e-3 && Math.abs(m[5]) < 1e-3;
+const snapshot = () => {
+  const pack = map => Object.fromEntries([...map].filter(([, m]) => !isIdentity(m)).map(([k, m]) => [k, packMatrix(m)]));
+  const ink = [];
+  for (let s = N0; s < strokeCount(); s++) {
+    if (hidden.has(s)) continue;
+    const o = offsets[s];
+    ink.push({ id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] });
+  }
+  return { strokes: pack(cum.strokes), images: pack(cum.images), hidden: [...hidden].filter(s => s < N0), hiddenImages: [...hiddenImages],
+    colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])), ink };
+};
+
+async function sendEdits(body, revision, continuation) {
+  const response = await fetch('/api/notes/' + manifest.id + '/edits', {
+    method: 'PUT',
+    headers: {
+      'X-Concepts-Action': '1', 'Content-Type': 'application/json',
+      'X-Edits-Rev': String(revision), 'X-Concepts-Drawing': manifest.generation || manifest.fingerprint,
+      'X-Edits-Continuation': continuation ? '1' : '0',
+    },
+    body: JSON.stringify(body),
+  });
+  if (response.status === 409) throw new Error((await response.json()).error);
+  if (!response.ok) throw new Error('failed');
+  return response.json();
+}
+
+const saves = createSaveQueue({
+  revision: edits.rev || 0, snapshot, send: sendEdits, reload: reloadMerged,
+  report(error) {
+    if (error.message === 'replaced') toast('This drawing was replaced. Reload before editing again.', 8000);
+    else if (error.message === 'expired') toast('This tab is too far behind to merge. Your last changes are unsaved.', 8000);
+    else toast('Changes were not saved. Check your connection and try again.');
+  },
+});
+const save = () => { if (!archived) saves.schedule(); };
+
+export { saves, save, isIdentity, snapshot, REJOIN };

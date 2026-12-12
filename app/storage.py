@@ -1,0 +1,178 @@
+"""On-disk notes, library layout, replacement and recovery."""
+import json, os, re, shutil, tempfile, threading, traceback, uuid, zipfile
+
+import exporter
+
+DATA = os.environ.get('DATA_DIR', '/data')
+NOTES = f'{DATA}/notes'
+TMP = f'{DATA}/tmp'
+LIBRARY = f'{DATA}/library.json'  # folders and the order of the notes list
+ARCHIVE = f'{DATA}/archive'
+PENDING = f'{DATA}/pending'
+ID = r'[0-9a-fA-F-]{32,36}'
+build_lock = threading.Lock()
+edits_lock = threading.Lock()
+
+
+def library(root=None):
+    root = root or NOTES
+    rows = []
+    for ident in os.listdir(root):
+        try:
+            with open(f'{root}/{ident}/notes.json') as f:
+                m = json.load(f)
+            # The stored file keeps the upload time; notes.json changes on rename.
+            src = f'{root}/{ident}/source.concepts'
+            uploaded = os.path.getmtime(src if os.path.exists(src) else f'{root}/{ident}/notes.json')
+            if root == ARCHIVE:
+                uploaded = os.stat(f'{root}/{ident}').st_ctime
+            rows.append(dict(id=ident, title=m['title'], stats=m['stats'], uploaded=uploaded))
+        except (OSError, ValueError, KeyError):
+            continue
+    return sorted(rows, key=lambda r: -r['uploaded'])
+
+
+def resources(folder):
+    # Repacking a ZIP does not change a drawing. Replacing an embedded
+    # image can leave tree.pack unchanged.
+    with zipfile.ZipFile(f'{folder}/source.concepts') as archive:
+        return {i.filename: (i.CRC, i.file_size) for i in archive.infolist()
+                if i.filename.startswith('resources/')}
+
+
+def write_json(path, obj):
+    # A temp file of its own, so two requests writing at once can't interleave into one file.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
+    with os.fdopen(fd, 'w') as f:
+        json.dump(obj, f, separators=(',', ':'))
+    os.replace(tmp, path)
+
+
+def install(ident, built):
+    with edits_lock:
+        target = f'{NOTES}/{ident}'
+        if not os.path.isdir(target):
+            os.rename(built, target)
+            return
+        with open(f'{target}/notes.json') as f:
+            old_meta = json.load(f)
+        with open(f'{built}/notes.json') as f:
+            meta = json.load(f)
+        same = (old_meta.get('fingerprint') == meta['fingerprint']
+                and os.path.isfile(f'{target}/source.concepts')
+                and resources(target) == resources(built))
+        if same:
+            for name in ('edits.json', 'history'):
+                path = f'{target}/{name}'
+                if os.path.isdir(path):
+                    shutil.copytree(path, f'{built}/{name}')
+                elif os.path.isfile(path):
+                    shutil.copy(path, f'{built}/{name}')
+        # The note's profile (heading colours, hand-tuned sections) is kept across uploads.
+        if os.path.exists(f'{target}/profile.json'):
+            shutil.copy(f'{target}/profile.json', f'{built}/profile.json')
+        # A name given in the viewer outlives re-uploads of the file.
+        if old_meta.get('renamed'):
+            meta.update(title=old_meta['title'], renamed=True)
+        # A -> B -> A still starts a fresh edit history.
+        meta['generation'] = (old_meta.get('generation', old_meta.get('fingerprint'))
+                              if same else str(uuid.uuid4()))
+        write_json(f'{built}/notes.json', meta)
+
+        # Keep the previous directory outside request cleanup until the swap commits.
+        key = 'same' if same else str(uuid.uuid4())
+        pending = f'{PENDING}/{ident}.{key}'
+        os.rename(target, pending)
+        try:
+            os.rename(built, target)
+        except BaseException:
+            os.rename(pending, target)
+            raise
+        finish_swap(ident, key)
+
+
+def finish_swap(ident, key):
+    pending = f'{PENDING}/{ident}.{key}'
+    target = f'{NOTES}/{ident}'
+    if not os.path.exists(target):
+        os.rename(pending, target)
+    elif key == 'same':
+        shutil.rmtree(pending)
+    else:
+        os.rename(pending, f'{ARCHIVE}/{key}')
+
+
+def initialize():
+    for path in (NOTES, TMP, ARCHIVE, PENDING):
+        os.makedirs(path, exist_ok=True)
+    for name in os.listdir(PENDING):
+        finish_swap(*name.split('.', 1))
+    upgrade_notes()
+
+
+def source_key(name):
+    return ' '.join(str(name).split()).casefold()
+
+
+def stored_source(ident):
+    """The file name a note was uploaded from. Notes from before this was recorded fall back to an unrenamed title."""
+    with open(f'{NOTES}/{ident}/notes.json') as f:
+        m = json.load(f)
+    return m.get('source') or (None if m.get('renamed') else m['title'])
+
+
+def pick_id(identifier, source):
+    """Concepts keeps a drawing's identifier when it's duplicated, so the file name tells copies apart.
+    The first file with an identifier keeps it as its id; a copy under another name gets an id of its own."""
+    if not os.path.isdir(f'{NOTES}/{identifier}'):
+        return identifier
+    stored = stored_source(identifier)
+    if stored is not None and source_key(stored) == source_key(source):
+        return identifier
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f'{identifier}/{source_key(source)}'))
+
+
+def stamp(built, ident, source):
+    """Record the note's id and the file name it came from in its manifest."""
+    with open(f'{built}/notes.json') as f:
+        meta = json.load(f)
+    meta['id'] = ident
+    if source:
+        meta['source'] = source
+    write_json(f'{built}/notes.json', meta)
+
+
+def upgrade_notes():
+    """Rebuild notes written by an older version, from the file that was uploaded."""
+    for ident in os.listdir(NOTES):
+        base = f'{NOTES}/{ident}'
+        try:
+            with open(f'{base}/notes.json') as f:
+                m = json.load(f)
+            if m.get('format', 0) >= exporter.FORMAT or not os.path.exists(f'{base}/source.concepts'):
+                continue
+            work = tempfile.mkdtemp(dir=TMP)
+            exporter.export(f'{base}/source.concepts', m['title'], f'{work}/note')
+            stamp(f'{work}/note', ident, m.get('source'))
+            shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
+            install(ident, f'{work}/note')
+            shutil.rmtree(work, ignore_errors=True)
+            print(f'upgraded {ident}', flush=True)
+        except Exception:
+            traceback.print_exc()
+
+
+def clean_library(lib):
+    """Folders hold notes, one level deep; order lists note ids and 'f:<folder id>' at the top level."""
+    folders = {}
+    for fid, f in list(lib.get('folders', {}).items())[:500]:
+        if not re.fullmatch(r'[0-9a-z]{1,24}', str(fid)):
+            raise ValueError
+        notes = [str(n) for n in f.get('notes', [])[:5000] if re.fullmatch(ID, str(n))]
+        folders[str(fid)] = dict(name=' '.join(str(f.get('name', '')).split())[:80] or 'Folder', open=bool(f.get('open', True)), notes=notes)
+    order = []
+    for e in lib.get('order', [])[:5000]:
+        e = str(e)
+        if re.fullmatch(ID, e) or (e.startswith('f:') and e[2:] in folders):
+            order.append(e)
+    return dict(order=order, folders=folders)

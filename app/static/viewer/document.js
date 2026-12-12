@@ -1,0 +1,89 @@
+import { buf, edits } from './boot.js';
+
+// ---- Stroke store. Everything is indexed by stroke number; new ink is appended after the file's strokes.
+const CELL = 1024, STEP = 1.2, MAX_SUB = 10, STRIDE = 8, LOD_GAP = 6, LOD_ZOOM = .6, MAX_PAL = 32, HIDDEN = 2, SELECTED = 1;
+const head = new DataView(buf), N0 = head.getUint32(0, true), nPts0 = head.getUint32(4, true);
+const fileArray = (T, i) => Array.from(new T(buf, 8 + 4 * i * N0, N0));
+const widths = fileArray(Float32Array, 0), colors = fileArray(Uint32Array, 1), counts = fileArray(Uint32Array, 2);
+// Stroke flags: bit 1 is a snapped line or shape, bit 2 a highlighter drawn under the writing.
+const straight = fileArray(Uint32Array, 3), dashes = fileArray(Float32Array, 4), times = fileArray(Float32Array, 5);
+let P = new Float32Array(nPts0 * 2 + 200000), nPts = nPts0;
+P.set(new Float32Array(buf, 8 + 24 * N0, 2 * nPts0));
+// Width factor per point from pen pressure, 128 = the stroke's own width. Boxes leave room for the widest.
+const PRESSURE_ROOM = 1.25;
+let Q = new Uint8Array(P.length / 2).fill(128);
+Q.set(new Uint8Array(buf, 8 + 24 * N0 + 8 * nPts0, nPts0));
+const offsets = [];
+for (let s = 0, o = 0; s < N0; o += counts[s++]) offsets[s] = o;
+const strokeCount = () => counts.length;
+
+const cum = { strokes: new Map(), images: new Map() }; // running transform of each file item, relative to the upload
+const identity = [1, 0, 0, 1, 0, 0];
+const mul = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
+const invert = m => { const d = m[0] * m[3] - m[1] * m[2]; return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
+const scaleOf = m => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+const asMatrix = v => v.length === 2 ? [1, 0, 0, 1, v[0], v[1]] : v;
+const movePoints = (s, m) => {
+  for (let i = offsets[s], e = i + counts[s]; i < e; i++) {
+    const x = P[2 * i], y = P[2 * i + 1];
+    P[2 * i] = m[0] * x + m[2] * y + m[4]; P[2 * i + 1] = m[1] * x + m[3] * y + m[5];
+  }
+};
+for (const [k, v] of Object.entries(edits.strokes || {})) {
+  const s = +k, m = asMatrix(v);
+  if (s >= N0) continue;
+  cum.strokes.set(s, m); movePoints(s, m); widths[s] *= scaleOf(m); dashes[s] *= scaleOf(m);
+}
+for (const [k, v] of Object.entries(edits.colors || {})) if (+k < N0) colors[+k] = v;
+const recolored = new Set(Object.keys(edits.colors || {}).map(Number));
+const addPoints = (pts, scale) => {
+  const n = pts.length / 2;
+  if (2 * (nPts + n) > P.length) { const q = new Float32Array(P.length * 2 + pts.length); q.set(P); P = q; }
+  if (nPts + n > Q.length) { const q = new Uint8Array(P.length / 2).fill(128); q.set(Q); Q = q; }
+  if (scale) Q.set(scale, nPts); else Q.fill(128, nPts, nPts + n);
+  P.set(pts, 2 * nPts);
+  const o = nPts; nPts += n;
+  return o;
+};
+const STRAIGHT = 1, WASH = 2;
+const washOf = s => straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0;
+const inkIds = [];
+const addRecord = (pts, width, color, flags, dash, t, scale, id = crypto.randomUUID()) => {
+  inkIds[strokeCount()] = id;
+  offsets.push(addPoints(pts, scale)); counts.push(pts.length / 2); widths.push(width); colors.push(color); straight.push(+flags); dashes.push(dash); times.push(t);
+  return strokeCount() - 1;
+};
+for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, null, i.id);
+
+// ---- Ranks and colours
+const lastWrite = () => times.reduce((a, b) => Math.max(a, b), 0);
+const byTime = times.map((_, s) => s).sort((a, b) => times[a] - times[b] || a - b);
+const rank = []; byTime.forEach((s, r) => { rank[s] = r; });
+// Colours with the same name share one entry, so black and almost-black are one ink.
+// Highlights stay apart from pen ink of the same colour.
+const colorName = key => {
+  const r = key & 255, g = key >> 8 & 255, b = key >> 16 & 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (d < 28) return mx < 70 ? 'Black' : mx > 225 ? 'White' : 'Grey';
+  const hue = (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+  return hue < 45 || hue >= 355 ? 'Orange' : hue < 70 ? 'Yellow' : hue < 170 ? 'Green' : hue < 200 ? 'Teal' : hue < 260 ? 'Blue' : hue < 310 ? 'Purple' : 'Pink';
+};
+const paletteNames = [], paletteTotal = [];
+const paletteOf = s => {
+  // A nearly opaque pen still counts as pen ink here, though it draws like a highlight.
+  const name = colorName(colors[s] & 0xffffff) + (straight[s] & WASH || colors[s] >>> 24 < 200 ? ' highlight' : '');
+  let i = paletteNames.indexOf(name);
+  if (i < 0) { if (paletteNames.length < MAX_PAL) { paletteNames.push(name); paletteTotal.push(0); i = paletteNames.length - 1; } else i = MAX_PAL - 1; }
+  return i;
+};
+// The swatch shows the entry's most used colour.
+const paletteSwatch = i => {
+  const n = new Map();
+  for (let s = 0; s < pal.length; s++) if (pal[s] === i && !hidden.has(s)) { const k = colors[s] & 0xffffff; n.set(k, (n.get(k) || 0) + 1); }
+  let best = 0, most = -1;
+  for (const [k, c] of n) if (c > most) { most = c; best = k; }
+  return best;
+};
+const pal = colors.map((_, s) => { const p = paletteOf(s); paletteTotal[p]++; return p; });
+const hidden = new Set(edits.hidden || []);
+
+export { nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };

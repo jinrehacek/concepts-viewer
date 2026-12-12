@@ -2,11 +2,15 @@ name: concepts-viewer
 services:
   viewer:
     build: .
+    image: concepts-viewer-viewer
     container_name: concepts-viewer
     restart: unless-stopped
     # Loopback only. Tailscale Serve publishes it to the tailnet on port 8449.
     ports:
       - "127.0.0.1:8769:8000"
+    environment:
+      HOME_LINK: https://server.mole-tint.ts.net/
+      SHOW_PALETTE: "${SHOW_PALETTE:-1}"
     volumes:
       - ./data:/data
     read_only: true
