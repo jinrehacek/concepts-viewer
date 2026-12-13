@@ -2,7 +2,7 @@ import { inkWidth, wholeStroke, smoothing } from './tools.js';
 import { active, writable } from './layers.js';
 import { $, toast, view, canvas, ptrs, calm } from './boot.js';
 import { toWorld, dirty, stop, W, H, dpr, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
-import { isIdentity } from './persistence.js';
+import { isIdentity, save } from './persistence.js';
 import { invert, identity } from './document.js';
 import { eraseStep, recordErase, dropErase, record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection } from './editing.js';
 import { inTime, playing, pause, play } from './replay.js';
@@ -201,7 +201,11 @@ function eraseNow() {
 function endErase(keep) {
   if (!rub) return;
   if (keep) { eraseNow(); recordErase(rub.steps); }
-  else { cancelAnimationFrame(rub.frame); dropErase(rub.steps); }
+  else if (rub.steps.length) {
+    // A save may have gone out mid-gesture. Save the restored strokes too.
+    cancelAnimationFrame(rub.frame); dropErase(rub.steps); save();
+  }
+  else cancelAnimationFrame(rub.frame);
   cancelRub();
 }
 function cancelRub() {

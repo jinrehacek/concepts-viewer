@@ -322,7 +322,9 @@ function renderLayers() {
       b.onclick = action; row.append(b);
       return b;
     };
+    // With strokes selected, tapping a layer moves them there.
     const choose = button('Use', () => {
+      if (view.selS.length) return moveToLayer(id);
       activate(id); renderLayers(); $('layers').hidePopover();
     });
     choose.className = 'row' + (id === active ? ' here' : '');

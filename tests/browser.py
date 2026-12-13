@@ -185,7 +185,7 @@ def writing_tools(page, note, api):
     page.click('#toLayer')
     assert page.inner_text('#layers .phead span') == 'Move 1 stroke to…'
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        page.click('[aria-label="Move to Layer 1"]')
+        page.click('[aria-label="Use Layer 1"]')
     page.click('[data-tool=eraser]')
     # The fixture has a single imported line through the centre of the viewport.
     with page.expect_response(lambda r: r.request.method == 'PUT'):
@@ -320,6 +320,43 @@ def replay_cut(page, note, api):
         assert ranks == [0, 2, 3, 1, 1], ranks
 
 
+def erase_frames(page, note, api):
+    """Erasing applies once a frame while the pen moves. Scrubbing along a stroke must not pile up copies."""
+    meta = api.get(note + 'notes.json').json()
+    ink = [dict(id='line', p=[0, 0, 100, 0], w=2, c=0xff000000, t=5)]
+    assert api.put('/api/notes/' + meta['id'] + '/edits', data={'ink': ink}, headers={
+        'X-Concepts-Action': '1', 'X-Edits-Rev': '0',
+        'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])}).ok
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.evaluate('window.__viewer.jump(50, 0, 6)')
+    page.click('#pick')
+    page.click('[data-tool=eraser]')
+    page.click('#partial')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        grown = page.evaluate("""async () => {
+          const d = await import('/static/viewer/document.js'), before = d.strokeCount();
+          const canvas = document.querySelector('#c'), frame = () => new Promise(requestAnimationFrame);
+          const send = (type, x, y, buttons) => canvas.dispatchEvent(new PointerEvent(type, {
+            pointerType: 'mouse', pointerId: 1, isPrimary: true, clientX: x, clientY: y, buttons, button: 0}));
+          // Cross the line once, slowly. The cut widens until the eraser is centred on the line,
+          // then later frames must leave the pieces alone.
+          send('pointerdown', 600, 300, 1);
+          for (let y = 304; y <= 420; y += 4) { send('pointermove', 600, y, 1); await frame(); }
+          send('pointerup', 600, 420, 0);
+          return d.strokeCount() - before;
+        }""")
+    pieces = api.get(note + 'edits.json').json()['ink']
+    assert len(pieces) == 2 and all(i['s'] for i in pieces), pieces
+    assert grown <= 16, f'{grown} strokes made over 30 frames for {len(pieces)} pieces'
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    assert [(i['id'], i['p']) for i in api.get(note + 'edits.json').json()['ink']] == [('line', [0, 0, 100, 0])]
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#redo')
+    assert api.get(note + 'edits.json').json()['ink'] == pieces
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -425,6 +462,7 @@ def exercise(browser, url):
     assert response.status == 201
     imported_layers(page, response.json()['url'])
     replay_cut(page, upload(11), api)
+    erase_frames(page, upload(12), api)
     assert not errors, errors
     print('Browser passed: two editors, replacement, archive, tablet input and eraser undo.')
 
