@@ -14,6 +14,9 @@ P.set(new Float32Array(buf, 8 + 24 * N0, 2 * nPts0));
 const PRESSURE_ROOM = 1.25;
 let Q = new Uint8Array(P.length / 2).fill(128);
 Q.set(new Uint8Array(buf, 8 + 24 * N0 + 8 * nPts0, nPts0));
+// The file as uploaded. Remote edits rebuild imported strokes from these, never from accumulated moves.
+const file = { widths: new Float32Array(buf, 8, N0), colors: new Uint32Array(buf, 8 + 4 * N0, N0), dashes: new Float32Array(buf, 8 + 16 * N0, N0),
+  points: new Float32Array(buf, 8 + 24 * N0, 2 * nPts0) };
 const offsets = [];
 for (let s = 0, o = 0; s < N0; o += counts[s++]) offsets[s] = o;
 const strokeCount = () => counts.length;
@@ -51,6 +54,16 @@ const addPoints = (pts, scale) => {
   P.set(pts, 2 * nPts);
   const o = nPts; nPts += n;
   return o;
+};
+// Point counts can change when another editor replaces a stroke. The old points stay as unused space.
+const setPoints = (s, pts, scale) => {
+  if (pts.length / 2 === counts[s]) {
+    P.set(pts, 2 * offsets[s]);
+    if (scale) Q.set(scale, offsets[s]); else Q.fill(128, offsets[s], offsets[s] + counts[s]);
+  } else {
+    offsets[s] = addPoints(pts, scale);
+    counts[s] = pts.length / 2;
+  }
 };
 const STRAIGHT = 1, WASH = 2;
 const washOf = s => straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0;
@@ -120,4 +133,4 @@ const paletteSwatch = i => {
 };
 const pal = colors.map((_, s) => { const p = paletteOf(s); paletteTotal[p]++; return p; });
 
-export { replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };
+export { replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH, file, setPoints };

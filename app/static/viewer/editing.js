@@ -158,16 +158,38 @@ const appendStroke = (pts, width, color, flags, dash, scale, { group = active, k
     replaySource[s] = replaySource[original];
   }
   const p = paletteOf(s); pal[s] = p; paletteTotal[p]++;
-  measureStroke(s);
-  const start = used / STRIDE, id = allChunks.length;
-  chunkOf[s] = id; emitMain(s);
-  const lite = used / STRIDE;
-  emitLite(s);
-  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s), layer[s]);
+  const start = used / STRIDE;
+  emitChunk(s);
   uploadSpan(start, used / STRIDE);
   invalidateLayout();
   return s;
 };
+const emitChunk = s => {
+  measureStroke(s);
+  const start = used / STRIDE;
+  chunkOf[s] = allChunks.length; emitMain(s);
+  const lite = used / STRIDE;
+  emitLite(s);
+  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s), layer[s]);
+};
+// Another editor changed these strokes. Keep their indices, so undo still finds them, and draw them afresh.
+// The old capsules stay hidden in their chunks until the next repack.
+export function redrawStrokes(list) {
+  for (const s of list) { paletteTotal[pal[s]]--; pal[s] = paletteOf(s); paletteTotal[pal[s]]++; }
+  if (list.length > 64) {
+    buildChunks();
+    uploadSpan(0, used / STRIDE);
+  } else if (list.length) {
+    let lo = Infinity, hi = 0;
+    for (const s of list) { const [a, b] = flag(s, HIDDEN); lo = Math.min(lo, a); hi = Math.max(hi, b); }
+    if (hi > lo) uploadSpan(lo, hi);
+    const start = used / STRIDE;
+    for (const s of list) emitChunk(s);
+    uploadSpan(start, used / STRIDE);
+  }
+  view.miniDirty = true;
+  layoutChanged();
+}
 
 function setEditing(on) {
   if (archived) return;
@@ -265,7 +287,7 @@ export function erasePath(path, radius, whole) {
   run({ do: () => swap(originals, made), undo: () => swap(made, originals) });
 }
 
-function renderLayers() {
+export function renderLayers() {
   $('layersButton').title = 'Layers · ' + names.get(active);
   $('layerList').replaceChildren(...Array.from(names, ([id, name]) => {
     const row = document.createElement('div');

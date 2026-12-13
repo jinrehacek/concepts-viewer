@@ -277,6 +277,106 @@ def replay_cut(page, note, api):
         assert ranks == [0, 2, 3, 1, 1], ranks
 
 
+def same_state(local, stored):
+    """The viewer's snapshot and the saved file describe the same drawing."""
+    def norm(s):
+        out = {k: s.get(k, {}) for k in ('strokes', 'images', 'layers', 'assignments', 'widths')}
+        out['colors'] = {k: v & 0xFFFFFFFF for k, v in s.get('colors', {}).items()}
+        out['hidden'] = sorted(s.get('hidden', []))
+        out['hiddenImages'] = sorted(s.get('hiddenImages', []))
+        out['ink'] = sorted((dict(i, c=i['c'] & 0xFFFFFFFF, p=[round(v, 2) for v in i['p']])
+                             for i in s.get('ink', [])), key=lambda i: i['id'])
+        return out
+    return norm(local) == norm(stored)
+
+
+def remote_edits(browser, url, note, api):
+    """Every edit A saves reaches B in place: no reload, no ghost ink, and B's undo stays B's."""
+    context = browser.new_context(base_url=url)
+    a, b = context.new_page(), context.new_page()
+    for page in a, b:
+        page.set_default_timeout(8000)
+        page.goto(note)
+        page.wait_for_selector('#c.ready')
+        page.evaluate('window.__viewer.jump(55, -70, 4)')
+        page.evaluate('window.originalViewer = window.__viewer')
+        page.click('#pick')
+        page.click('[data-tool=pen]')
+
+    def pixel(page, x, y):
+        shot = Image.open(io.BytesIO(page.screenshot(clip=dict(x=x, y=y, width=1, height=1))))
+        return sum(shot.convert('RGB').getpixel((0, 0)))
+
+    def saved(action):
+        with a.expect_response(lambda r: r.request.method == 'PUT') as response:
+            action()
+        rev = response.value.json()['rev']
+        b.wait_for_function(f'() => window.__viewer.rev() === {rev}')
+        assert b.evaluate("window.originalViewer === window.__viewer && !sessionStorage.getItem('concepts-rejoin')"), 'B reloaded'
+        assert same_state(b.evaluate('window.__viewer.edits()'), api.get(note + 'edits.json').json())
+
+    assert pixel(b, 1000, 150) > 600 and pixel(b, 1000, 450) > 600
+    with b.expect_response(lambda r: r.request.method == 'PUT'):
+        pen(b, [(300, 600, .5), (400, 600, .5)])
+    saved(lambda: pen(a, [(x, 150, .5) for x in range(900, 1101, 20)]))
+    a.click('[data-tool=select]')
+    a.mouse.click(1000, 150)
+    assert a.evaluate('window.__viewer.selected.strokes') == 1
+    saved(lambda: a.click('.swatch >> nth=2'))
+    saved(lambda: a.locator('#size').fill('8'))
+    assert b.evaluate('window.__viewer.edits().ink.find(i => i.p[0] > 100).w') == 8
+
+    def drag():
+        a.mouse.move(1000, 150)
+        a.mouse.down()
+        a.mouse.move(1000, 450, steps=6)
+        a.mouse.up()
+    saved(drag)
+    b.wait_for_timeout(100)
+    assert pixel(b, 1000, 150) > 600, 'B still shows the stroke where it was'
+    assert pixel(b, 1000, 450) < 500, 'B doesn\'t show the stroke where it went'
+    saved(lambda: a.keyboard.press('Delete'))
+    assert b.evaluate('window.__viewer.state().ink') == 1
+    saved(lambda: a.keyboard.press('Control+z'))
+    assert b.evaluate('window.__viewer.state().ink') == 2
+    # Imported ink: recolour and move everything.
+    a.mouse.move(40, 40)
+    a.mouse.down()
+    for x, y in [(1240, 40), (1240, 620), (40, 620), (40, 40)]:
+        a.mouse.move(x, y, steps=4)
+    a.mouse.up()
+    assert a.evaluate('window.__viewer.selected.strokes') == 3
+    saved(lambda: a.click('.swatch >> nth=1'))
+    saved(lambda: a.keyboard.press('ArrowRight'))
+    assert b.evaluate('Object.keys(window.__viewer.edits().strokes).length') == 1
+    # A partial erase cuts A's stroke in two. B places the pieces at the original's replay position.
+    a.click('[data-tool=eraser]')
+    saved(lambda: a.mouse.click(1008, 450))
+    assert b.evaluate('window.__viewer.state().ink') == 3
+    with b.expect_response(lambda r: r.request.method == 'PUT'):
+        b.keyboard.press('Control+z')
+    ink = api.get(note + 'edits.json').json()['ink']
+    # Only A's two eraser pieces remain.
+    assert len(ink) == 2 and all('replaySource' in i for i in ink), ink
+
+    # Following: B fits A's view, and leaves when it moves on its own.
+    b.wait_for_function("() => document.querySelector('#edit .people .n').textContent === '2'")
+    b.click('#edit .people')
+    b.click('#peerList .row')
+    a.evaluate('window.__viewer.jump(300, 200, 6)')
+    b.wait_for_function('() => Math.abs(__viewer.view.cx - 300) < 1 && Math.abs(__viewer.view.z - 6) < .01')
+    assert b.evaluate("document.querySelector('#edit .people').classList.contains('on')")
+    b.mouse.move(640, 360)
+    b.mouse.wheel(0, 200)
+    b.wait_for_function("() => !document.querySelector('#edit .people').classList.contains('on')")
+    a.evaluate('window.__viewer.jump(-300, 200, 6)')
+    b.wait_for_timeout(300)
+    assert b.evaluate('__viewer.view.cx') > 0
+    a.close()
+    b.wait_for_function("() => document.querySelector('#edit .people').hidden")
+    context.close()
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -350,8 +450,9 @@ def exercise(browser, url):
         'X-Concepts-Action': '1', 'X-Edits-Rev': str(state['rev']),
         'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])})
     assert response.ok
-    a.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    a.evaluate("window.keep = window.__viewer; dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
     a.wait_for_function("() => window.__viewer?.state().ink === 3")
+    assert a.evaluate("window.keep === window.__viewer && !sessionStorage.getItem('concepts-rejoin')"), 'A reloaded'
     a.keyboard.press('e')
     a.keyboard.press('p')
     with a.expect_response(lambda r: r.request.method == 'PUT'):
@@ -382,8 +483,9 @@ def exercise(browser, url):
     assert response.status == 201
     imported_layers(page, response.json()['url'])
     replay_cut(page, upload(11), api)
+    remote_edits(browser, url, upload(12), api)
     assert not errors, errors
-    print('Browser passed: two editors, replacement, archive, tablet input and eraser undo.')
+    print('Browser passed: two editors, remote edits in place, following, replacement, archive, tablet input and eraser undo.')
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

@@ -1,4 +1,7 @@
-"""One in-memory room per note generation. Only HTTP saves publish revisions."""
+"""One in-memory room per note generation. Only HTTP saves publish revisions.
+
+Viewers also share where they are looking, so others can follow them. Each socket's latest view is kept and
+sent to newcomers. Views only go to sockets that sent one, since older viewers don't understand them."""
 import json
 import math
 import queue
@@ -15,14 +18,17 @@ from edits import read_edits, valid_id
 from storage import edits_lock
 
 rooms = {}
+views = {}  # room -> {socket: latest view message}
 lock = threading.Lock()
 
 
 def publish(room, message, sender=None):
     data = json.dumps(message)
     with lock:
-        for peer, outbox in rooms.get(room, {}).items():
-            if peer is sender:
+        audience = views.get(room, {}) if 'view' in message else rooms.get(room, {})
+        for peer in list(audience):
+            outbox = rooms.get(room, {}).get(peer)
+            if peer is sender or outbox is None:
                 continue
             try:
                 outbox.put_nowait(data)
@@ -34,10 +40,38 @@ def publish(room, message, sender=None):
                     pass
 
 
+def finite(values):
+    return all(type(x) in (int, float) and math.isfinite(x) and abs(x) <= 1e10 for x in values)
+
+
+def look(data, peer):
+    view, viewer, name, follow = data['view'], data['viewer'], data.get('name', ''), data.get('follow')
+    if (not isinstance(view, list) or len(view) != 4 or not finite(view) or view[2] <= 0 or view[3] <= 0
+            or not valid_id(viewer) or not isinstance(name, str) or len(name) > 40
+            or (follow is not None and not valid_id(follow))):
+        raise ValueError
+    return dict(peer=peer, view=view, viewer=viewer, name=name, follow=follow)
+
+
+def remember(room, ws, outbox, message):
+    """Keep a socket's latest view. Its first one also brings it everyone else's."""
+    with lock:
+        seen = views.setdefault(room, {})
+        if ws not in seen:
+            try:
+                for other in seen.values():
+                    outbox.put_nowait(json.dumps(other))
+            except queue.Full:
+                pass  # The rest arrive as those viewers move.
+        seen[ws] = message
+
+
 def preview(raw, peer):
     data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError
+    if 'view' in data:
+        return look(data, peer)
     key = data['key']
     if not isinstance(key, str) or len(key) > 80:
         raise ValueError
@@ -49,8 +83,7 @@ def preview(raw, peer):
     if data.get('cancel'):
         return dict(message, cancel=True)
     p, w, c = data['p'], data['w'], data['c']
-    if (not isinstance(p, list) or not 2 <= len(p) <= 512 or len(p) % 2
-            or any(type(x) not in (int, float) or not math.isfinite(x) or abs(x) > 1e10 for x in p)
+    if (not isinstance(p, list) or not 2 <= len(p) <= 512 or len(p) % 2 or not finite(p)
             or type(w) not in (float, int) or not 0 < w <= 10000
             or type(c) is not int or not 0 <= c <= 0xffffffff):
         raise ValueError
@@ -107,17 +140,21 @@ def connect(handler, target):
                 ws.close(1008, 'replaced')
                 return
             for raw in ws:
-                publish(room, preview(raw, peer), ws)
+                message = preview(raw, peer)
+                if 'view' in message:
+                    remember(room, ws, outbox, message)
+                publish(room, message, ws)
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
             ws.close(1008, 'Invalid ink')
         except (ConnectionClosed, FileNotFoundError):
             pass
         finally:
             with lock:
-                if room in rooms:
-                    rooms[room].pop(ws, None)
-                    if not rooms[room]:
-                        del rooms[room]
+                for table in rooms, views:
+                    if room in table:
+                        table[room].pop(ws, None)
+                        if not table[room]:
+                            del table[room]
             publish(room, dict(peer=peer, left=True))
             try:
                 outbox.put_nowait(None)

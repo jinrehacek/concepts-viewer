@@ -44,6 +44,29 @@ class LiveTest(unittest.TestCase):
             a.recv(2)
         self.assertEqual(json.loads(b.recv(2)), dict(peer=event['peer'], left=True))
 
+    def test_views(self):
+        a, b = self.join(), self.join()
+        for ws in a, b:
+            self.assertEqual(json.loads(ws.recv(2)), {'rev': 0})
+        a.send(json.dumps(dict(view=[1, 2, 300, 200], viewer='tab-a', name='Tablet')))
+        # B hasn't sent a view yet, so it may be an older viewer that can't read one.
+        a.send(json.dumps(dict(key='k', p=[1, 2], w=1, c=0)))
+        self.assertEqual(json.loads(b.recv(2))['key'], 'k')
+        b.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-b')))
+        cached = json.loads(b.recv(2))
+        self.assertEqual((cached['viewer'], cached['name'], cached['view']), ('tab-a', 'Tablet', [1, 2, 300, 200]))
+        self.assertEqual(json.loads(a.recv(2))['viewer'], 'tab-b')
+        c = self.join()
+        self.assertEqual(json.loads(c.recv(2)), {'rev': 0})
+        c.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-c', follow='tab-a')))
+        self.assertEqual({json.loads(c.recv(2))['viewer'] for _ in range(2)}, {'tab-a', 'tab-b'})
+        for ws in a, b:
+            self.assertEqual(json.loads(ws.recv(2))['follow'], 'tab-a')
+        a.send(json.dumps(dict(view=[1, 2, 0, 200], viewer='tab-a')))
+        with self.assertRaises(ConnectionClosedError):
+            a.recv(2)
+        self.assertTrue(json.loads(b.recv(2))['left'])
+
     def test_origin_and_generation(self):
         with self.assertRaises(InvalidStatus) as rejected:
             connect(self.url + 'v1', origin='https://other.invalid')
