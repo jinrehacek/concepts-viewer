@@ -25,10 +25,11 @@ import {
 } from './document.js';
 import { removedImages } from './images.js';
 import { createSaveQueue } from './queue.js';
+import type { InkRecord, Matrix } from './types.js';
 
 const REJOIN = 'concepts-rejoin';
-let refresh;
-const onMerge = callback => {
+let refresh: () => void;
+const onMerge = (callback: () => void) => {
   refresh = callback;
 };
 const reloadMerged = () => {
@@ -37,8 +38,8 @@ const reloadMerged = () => {
   } catch {}
   location.reload();
 };
-const packMatrix = m => (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 ? [m[4], m[5]] : m);
-const isIdentity = m =>
+const packMatrix = (m: Matrix) => (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 ? [m[4], m[5]] : m);
+const isIdentity = (m: Matrix) =>
   Math.abs(m[0] - 1) < 1e-6 &&
   Math.abs(m[1]) < 1e-6 &&
   Math.abs(m[2]) < 1e-6 &&
@@ -46,16 +47,16 @@ const isIdentity = m =>
   Math.abs(m[4]) < 1e-3 &&
   Math.abs(m[5]) < 1e-3;
 // Round-trip fields owned by other tools, without retaining a second copy of point arrays.
-const metadata = new Map();
-function rememberInk({ id, p, q, w, c, t, s, h, layer, replayOrder, replaySource, ...extra }) {
+const metadata = new Map<string, Record<string, unknown>>();
+function rememberInk({ id, p, q, w, c, t, s, h, layer, replayOrder, replaySource, ...extra }: InkRecord) {
   if (Object.keys(extra).length) metadata.set(id, extra);
   else metadata.delete(id);
 }
 for (const stroke of edits.ink || []) rememberInk(stroke);
-const inkOf = s => {
+const inkOf = (s: number) => {
   const o = offsets[s],
     q = Array.from(Q.subarray(o, o + counts[s]));
-  const stroke = {
+  const stroke: InkRecord = {
     ...metadata.get(inkIds[s]),
     id: inkIds[s],
     p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100),
@@ -72,7 +73,7 @@ const inkOf = s => {
   return stroke;
 };
 const snapshot = () => {
-  const pack = map =>
+  const pack = (map: Map<number, Matrix>) =>
     Object.fromEntries([...map].filter(([, m]) => !isIdentity(m)).map(([k, m]) => [k, packMatrix(m)]));
   const ink = [];
   for (let s = N0; s < strokeCount(); s++) if (!removed.has(s)) ink.push(inkOf(s));
@@ -92,7 +93,7 @@ const snapshot = () => {
   };
 };
 
-async function sendEdits(body, revision, continuation) {
+async function sendEdits(body: object, revision: number, continuation: boolean) {
   const response = await fetch('/api/notes/' + manifest.id + '/edits', {
     method: 'PUT',
     headers: {

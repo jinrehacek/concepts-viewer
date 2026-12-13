@@ -1,7 +1,8 @@
+import type { Box } from './types.js';
 import { names, muted, opacity } from './layers.js';
 import { manifest, $, canvas, view, gl, calm } from './boot.js';
 import { MAX_PAL, strokeCount, hidden, identity, LOD_ZOOM, scaleOf } from './document.js';
-import { boxes, passes } from './geometry.js';
+import { boxes, passes, type Chunk } from './geometry.js';
 import { images, hiddenImages, moveQuad } from './images.js';
 import {
   sizeGlass,
@@ -23,7 +24,7 @@ let W = 1,
   dpr = 1,
   zMin = 0.02;
 const Z_MAX = 40;
-let bounds = manifest.bounds;
+let bounds: Box = manifest.bounds;
 const vis = new Float32Array(MAX_PAL).fill(1);
 // "Show everything" frames the writing, not a lone speck far away from it. A stroke counts only when
 // there is other writing near it: at least NEAR_MIN strokes within its cell and the eight around it.
@@ -35,7 +36,7 @@ const measureAll = () => {
     y0 = Infinity,
     x1 = -Infinity,
     y1 = -Infinity;
-  const cell = s => [
+  const cell = (s: number) => [
     Math.floor((boxes[4 * s] + boxes[4 * s + 2]) / 2 / NEAR_CELL),
     Math.floor((boxes[4 * s + 1] + boxes[4 * s + 3]) / 2 / NEAR_CELL),
   ];
@@ -47,7 +48,7 @@ const measureAll = () => {
     const k = cell(s).join();
     count.set(k, (count.get(k) || 0) + 1);
   }
-  const crowded = s => {
+  const crowded = (s: number) => {
     const [i, j] = cell(s);
     let n = 0;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) n += count.get(`${i + a},${j + b}`) || 0;
@@ -79,7 +80,7 @@ const fitView = () => {
     zf = Math.min((W - side - pad) / (bx1 - bx0), (H - pad * 1.6) / (by1 - by0));
   return { cx: (bx0 + bx1) / 2 - side / 2 / zf, cy: (by0 + by1) / 2 + 18 / zf, z: zf };
 };
-const clampZ = v => Math.min(Z_MAX, Math.max(zMin, v));
+const clampZ = (v: number) => Math.min(Z_MAX, Math.max(zMin, v));
 const resize = () => {
   dpr = Math.min(devicePixelRatio || 1, 2.5);
   W = innerWidth;
@@ -112,7 +113,7 @@ function draw() {
     b = view.cy + hh,
     live = liveM();
 
-  const pictures = id => {
+  const pictures = (id: string) => {
     if (!images.length || view.imageAlpha <= 0) return;
     gl.useProgram(imgProg);
     gl.bindVertexArray(emptyVao);
@@ -135,7 +136,7 @@ function draw() {
     });
   };
   const useLite = dz < LOD_ZOOM;
-  const ink = (list, wash = 0) => {
+  const ink = (list: Chunk[], wash = 0) => {
     gl.useProgram(inkProg);
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, inst);
@@ -160,7 +161,7 @@ function draw() {
     if (muted.has(id)) continue;
     pictures(id);
     if (!passes.has(id)) continue;
-    const { glass, chunks } = passes.get(id);
+    const { glass, chunks } = passes.get(id)!;
     // Markers and airbrush sit under the writing, as a flat wash of their colour.
     for (const list of glass.values()) {
       if (!list.some(c => c.sel || !(c.x1 < l || c.x0 > r || c.y1 < t || c.y0 > b))) continue;
@@ -194,7 +195,7 @@ function draw() {
   $('pct').textContent = Math.round(view.z * 100) + '%';
   afterDraw?.();
 }
-const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const hexRgb = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 
 // ---- Motion
 let anim = 0;
@@ -203,7 +204,13 @@ const stop = () => {
   cancelAnimationFrame(view.inertia);
   anim = view.inertia = 0;
 };
-const flyTo = (to, ms = 340) => {
+// A view: centre and zoom.
+interface Place {
+  cx: number;
+  cy: number;
+  z: number;
+}
+const flyTo = (to: Place, ms = 340) => {
   stop();
   if (calm) {
     view.cx = to.cx;
@@ -213,10 +220,10 @@ const flyTo = (to, ms = 340) => {
   }
   const from = { cx: view.cx, cy: view.cy, z: view.z },
     t0 = performance.now();
-  const step = now => {
+  const step = (now: number) => {
     const p = Math.min(1, (now - t0) / ms),
-      k = p === 1 ? 1 : 1 - Math.pow(2, -10 * p);
-    view.z = from.z * Math.pow(to.z / from.z, k);
+      k = p === 1 ? 1 : 1 - 2 ** (-10 * p);
+    view.z = from.z * (to.z / from.z) ** k;
     view.cx = from.cx + (to.cx - from.cx) * k;
     view.cy = from.cy + (to.cy - from.cy) * k;
     draw();
@@ -224,8 +231,8 @@ const flyTo = (to, ms = 340) => {
   };
   anim = requestAnimationFrame(step);
 };
-const toWorld = (sx, sy) => [view.cx + (sx - W / 2) / view.z, view.cy + (sy - H / 2) / view.z];
-const zoomAt = (sx, sy, f) => {
+const toWorld = (sx: number, sy: number) => [view.cx + (sx - W / 2) / view.z, view.cy + (sy - H / 2) / view.z];
+const zoomAt = (sx: number, sy: number, f: number) => {
   const nz = clampZ(view.z * f),
     [wx, wy] = toWorld(sx, sy);
   view.z = nz;
@@ -233,7 +240,7 @@ const zoomAt = (sx, sy, f) => {
   view.cy = wy - (sy - H / 2) / view.z;
   dirty();
 };
-const zoomTarget = (sx, sy, f) => {
+const zoomTarget = (sx: number, sy: number, f: number): Place => {
   const nz = clampZ(view.z * f),
     [wx, wy] = toWorld(sx, sy);
   return { z: nz, cx: wx - (sx - W / 2) / nz, cy: wy - (sy - H / 2) / nz };
@@ -258,8 +265,8 @@ canvas.addEventListener(
   { passive: false },
 );
 
-let afterDraw;
-function onDraw(callback) {
+let afterDraw: (() => void) | undefined;
+function onDraw(callback: () => void) {
   afterDraw = callback;
 }
 

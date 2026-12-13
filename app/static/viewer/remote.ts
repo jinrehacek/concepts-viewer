@@ -35,28 +35,29 @@ import { images, removedImages, hiddenImages, moveQuad, imageBox } from './image
 import { appendStroke, redrawStrokes, setHidden, setSelection, renderLayers } from './editing.js';
 import { rememberInk, snapshot } from './persistence.js';
 import { renderFocus } from './panels.js';
+import type { Edits, InkRecord, Matrix } from './types.js';
 
 // ---- Bring this tab to another editor's saved state in place. Stroke indices never change, so local undo still
 // finds its strokes. Returns false when the state can't be reproduced here; the caller then reloads.
-const sameMatrix = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-const keysOf = (...maps) => {
-  const out = new Set();
+const sameMatrix = (a: Matrix, b: Matrix) => a.length === b.length && a.every((v, i) => v === b[i]);
+const keysOf = (...maps: (Map<number, unknown> | Set<number> | Record<string, unknown>)[]) => {
+  const out = new Set<number>();
   for (const m of maps) for (const k of m instanceof Map || m instanceof Set ? m.keys() : Object.keys(m)) out.add(+k);
   return out;
 };
 // Colours built with bit operations are signed. The server stores them unsigned.
-const color32 = c => c >>> 0;
+const color32 = (c: number) => c >>> 0;
 
-export function reconcile(state) {
+export function reconcile(state: Edits) {
   const selS = view.selS,
     selI = view.selI;
   setSelection([], []);
   if (!layerNames(state)) return false;
-  const changed = new Set(),
-    show = [],
-    hide = [],
-    showImages = [],
-    hideImages = [];
+  const changed = new Set<number>(),
+    show: number[] = [],
+    hide: number[] = [],
+    showImages: number[] = [],
+    hideImages: number[] = [];
   if (!importedStrokes(state, changed)) return false;
 
   const hiddenIn = new Set(state.hidden || []);
@@ -94,7 +95,7 @@ export function reconcile(state) {
   return matches(snapshot(), state);
 }
 
-function layerNames(state) {
+function layerNames(state: Edits) {
   // A tab from before layers sends none. Keep what this tab knows.
   if (!state.layers) return true;
   const wanted = new Map(imported.map(({ id, name }) => [id, name]));
@@ -108,7 +109,7 @@ function layerNames(state) {
 }
 
 // Imported strokes are rebuilt from the file and the incoming transform, never from accumulated moves.
-function importedStrokes(state, changed) {
+function importedStrokes(state: Edits, changed: Set<number>) {
   const moves = state.strokes || {},
     widthsIn = state.widths || {},
     colorsIn = state.colors || {},
@@ -157,10 +158,10 @@ function importedStrokes(state, changed) {
 }
 
 // Updates ink this tab already has and returns the strokes it lacks.
-function ink(state, changed, show, hide) {
-  const index = new Map(),
-    seen = new Set(),
-    added = [];
+function ink(state: Edits, changed: Set<number>, show: number[], hide: number[]) {
+  const index = new Map<string, number>(),
+    seen = new Set<string>(),
+    added: InkRecord[] = [];
   for (let s = N0; s < strokeCount(); s++) index.set(inkIds[s], s);
   for (const i of state.ink || []) {
     seen.add(i.id);
@@ -208,12 +209,13 @@ function ink(state, changed, show, hide) {
   return added;
 }
 
-function appendInk(i) {
+function appendInk(i: InkRecord) {
   const flags = (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0),
     group = i.layer || 'notes';
   // Eraser pieces replay where the stroke they were cut from does.
-  if (i.replaySource !== undefined || i.replayOrder < N0) {
-    const original = i.replaySource !== undefined ? inkIds.indexOf(i.replaySource, N0) : i.replayOrder;
+  if (i.replaySource !== undefined || i.replayOrder! < N0) {
+    // Without a source, the order was just checked.
+    const original = i.replaySource !== undefined ? inkIds.indexOf(i.replaySource, N0) : i.replayOrder!;
     if (original < 0) return false;
     rememberInk(i);
     appendStroke(i.p, i.w, i.c, flags, 0, i.q, { group, key: i.id, time: i.t, original });
@@ -225,15 +227,16 @@ function appendInk(i) {
 }
 
 // The patched tab must produce exactly the incoming state, or the next save would undo another editor's work.
-function matches(local, state) {
-  const sameMap = (a = {}, b = {}, f = x => x) => {
+function matches(local: ReturnType<typeof snapshot>, state: Edits) {
+  const sameMap = <T>(a: Record<string, T> = {}, b: Record<string, T> = {}, f: (x: T) => unknown = x => x) => {
     const ka = Object.keys(a);
     return (
       ka.length === Object.keys(b).length &&
       ka.every(k => k in b && JSON.stringify(f(a[k])) === JSON.stringify(f(b[k])))
     );
   };
-  const sameSet = (a = [], b = []) => a.length === b.length && new Set([...a, ...b]).size === a.length;
+  const sameSet = (a: number[] = [], b: number[] = []) =>
+    a.length === b.length && new Set([...a, ...b]).size === a.length;
   if (!sameMap(local.strokes, state.strokes, asMatrix) || !sameMap(local.images, state.images, asMatrix)) return false;
   if (
     !sameMap(local.colors, state.colors, color32) ||
@@ -243,7 +246,7 @@ function matches(local, state) {
     return false;
   if (state.layers) {
     // Loading names a layer that only ink refers to, as layers.js does.
-    const layers = { notes: 'Annotations', ...state.layers };
+    const layers: Record<string, string> = { notes: 'Annotations', ...state.layers };
     for (const { layer: id } of state.ink || [])
       if (id && !(id in layers) && !imported.some(l => l.id === id)) layers[id] = id.slice(0, 64);
     if (
@@ -267,9 +270,10 @@ function matches(local, state) {
       if (key === 'replayOrder' && b === undefined) continue;
       if (
         key === 'p'
-          ? a.length !== b.length || a.some((v, k) => Math.abs(v - b[k]) > 0.011)
+          ? (a as number[]).length !== (b as number[]).length ||
+            (a as number[]).some((v, k) => Math.abs(v - (b as number[])[k]) > 0.011)
           : key === 'c'
-            ? color32(a) !== color32(b)
+            ? color32(a as number) !== color32(b as number)
             : JSON.stringify(a) !== JSON.stringify(b)
       )
         return false;

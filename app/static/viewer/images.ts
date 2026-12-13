@@ -1,10 +1,23 @@
 import { muted } from './layers.js';
 import { gl, edits, manifest } from './boot.js';
 import { asMatrix, cum, byTime, times } from './document.js';
+import type { Matrix, ManifestImage } from './types.js';
+
+export interface ImageItem extends ManifestImage {
+  layer: string;
+  flat: Float32Array;
+  tex: WebGLTexture | null;
+  sel: boolean;
+  rank: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
 // ---- Pasted images load after the ink, so the writing appears first.
 const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-const imageBox = im => {
+const imageBox = (im: ImageItem) => {
   const f = im.flat,
     xs = [f[0], f[2], f[4], f[6]],
     ys = [f[1], f[3], f[5], f[7]];
@@ -13,7 +26,7 @@ const imageBox = im => {
   im.x1 = Math.max(...xs);
   im.y1 = Math.max(...ys);
 };
-const moveQuad = (f, m) => {
+const moveQuad = (f: Float32Array, m: Matrix) => {
   for (let k = 0; k < 8; k += 2) {
     const x = f[k],
       y = f[k + 1];
@@ -22,10 +35,18 @@ const moveQuad = (f, m) => {
   }
 };
 const removedImages = new Set(edits.hiddenImages || []);
-const hiddenImages = { has: i => removedImages.has(i) || muted.has(images[i].layer) };
+const hiddenImages = { has: (i: number) => removedImages.has(i) || muted.has(images[i].layer) };
 const images = manifest.images.map((im, i) => {
-  const item = { layer: 'source', ...im, flat: new Float32Array(im.quad.flat()), tex: null, sel: false, rank: 0 };
-  const saved = (edits.images || {})[i];
+  // imageBox fills in the bounds.
+  const item = {
+    layer: 'source',
+    ...im,
+    flat: new Float32Array(im.quad.flat()),
+    tex: null,
+    sel: false,
+    rank: 0,
+  } as ImageItem;
+  const saved = edits.images?.[i];
   if (saved) {
     const m = asMatrix(saved);
     cum.images.set(i, m);
@@ -46,17 +67,17 @@ const images = manifest.images.map((im, i) => {
 let failedImages = 0;
 const maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE);
 // PDF pages come as large as 4096 px. A GPU that can't hold that gets a scaled-down copy.
-const fitTexture = el => {
+const fitTexture = (el: HTMLImageElement) => {
   const k = maxTexture / Math.max(el.naturalWidth, el.naturalHeight);
   if (k >= 1) return el;
   const c = document.createElement('canvas');
   c.width = Math.floor(el.naturalWidth * k);
   c.height = Math.floor(el.naturalHeight * k);
-  c.getContext('2d').drawImage(el, 0, 0, c.width, c.height);
+  c.getContext('2d')!.drawImage(el, 0, 0, c.width, c.height);
   return c;
 };
-const loadImage = im =>
-  new Promise(done => {
+const loadImage = (im: ImageItem) =>
+  new Promise<void>(done => {
     const el = new Image();
     el.onload = () => {
       const tex = gl.createTexture();

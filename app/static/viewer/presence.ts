@@ -1,5 +1,6 @@
 import { $, view, ptrs, toast, calm } from './boot.js';
 import { W, H, clampZ, draw, stop, flyTo } from './camera.js';
+import type { Box, PeerView } from './types.js';
 
 // ---- Who else has this drawing open, and following one of them. Each tab is one viewer.
 const ua = navigator.userAgent;
@@ -27,7 +28,7 @@ const browser = /Firefox\//.test(ua)
       : /Safari\//.test(ua)
         ? 'Safari'
         : '';
-const stored = (store, key, make) => {
+const stored = (store: Storage, key: string, make: () => string) => {
   try {
     const v = store.getItem(key);
     if (v) return v;
@@ -48,17 +49,17 @@ export function renewViewer() {
 }
 let myName = stored(localStorage, 'viewer-name', () => '') || [device, browser].filter(Boolean).join(' · ');
 
-const peers = new Map(); // server peer id -> { viewer, name, view, follow }
-let leader = null,
+const peers = new Map<string, PeerView>(); // server peer id -> { viewer, name, view, follow }
+let leader: string | null = null,
   leaderName = '',
-  goal = null,
-  expected = null,
+  goal: { cx: number; cy: number; z: number } | null = null,
+  expected: { cx: number; cy: number; z: number } | null = null,
   raf = 0,
   last = 0,
   lostTimer = 0;
 
 export function viewMessage() {
-  const r = v => Math.round(v * 10) / 10;
+  const r = (v: number) => Math.round(v * 10) / 10;
   return {
     view: [r(view.cx), r(view.cy), r(W / view.z), r(H / view.z)],
     viewer: me,
@@ -66,7 +67,7 @@ export function viewMessage() {
     follow: leader,
   };
 }
-export function seen(data) {
+export function seen(data: PeerView) {
   const before = peers.get(data.peer);
   peers.set(data.peer, data);
   if (data.viewer === leader) {
@@ -74,14 +75,15 @@ export function seen(data) {
     leaderName = data.name;
   }
   // Viewers following each other in a circle would zoom each other out. The lowest id in the circle lets go.
-  const circle = leader && chain(leader);
+  // Ids are never empty, so this is null or a chain.
+  const circle = (leader && chain(leader)) as string[] | null;
   if (circle?.at(-1) === me && circle.every(v => me <= v))
     unfollow(`${leaderName} ends up following you, so you stopped following them.`);
   else if (data.viewer === leader) lead(data.view);
   // Views arrive many times a second. The list only shows names and who follows whom.
   if (!before || before.name !== data.name || before.follow !== data.follow) render();
 }
-export function gone(peer) {
+export function gone(peer: string) {
   const left = peers.get(peer);
   peers.delete(peer);
   // A reconnect brings the same viewer back under a new peer id.
@@ -97,7 +99,7 @@ export function resetPresence() {
 }
 
 // Who a viewer follows, who that one follows, and so on.
-function chain(viewer) {
+function chain(viewer: string) {
   const next = new Map([...peers.values()].map(p => [p.viewer, p.follow]));
   const seen = [viewer];
   for (let v = next.get(viewer); v && seen.length <= next.size; v = next.get(v)) {
@@ -106,14 +108,14 @@ function chain(viewer) {
   }
   return seen;
 }
-const followsMe = viewer => chain(viewer).at(-1) === me;
+const followsMe = (viewer: string) => chain(viewer).at(-1) === me;
 // Fit the leader's whole view on this screen, whatever its size.
-function lead([cx, cy, w, h]) {
+function lead([cx, cy, w, h]: Box) {
   goal = { cx, cy, z: clampZ(Math.min(W / w, H / h)) };
   if (!raf) raf = requestAnimationFrame(step);
 }
 const moved = () => expected && (view.cx !== expected.cx || view.cy !== expected.cy || view.z !== expected.z);
-function step(now) {
+function step(now: number) {
   raf = 0;
   if (!leader || !goal) return;
   if (moved()) return unfollow('Stopped following.');
@@ -125,7 +127,7 @@ function step(now) {
   }
   const k = calm ? 1 : 1 - Math.exp(-Math.min(64, last ? now - last : 16) / 90);
   last = now;
-  view.z *= Math.pow(goal.z / view.z, k);
+  view.z *= (goal.z / view.z) ** k;
   view.cx += (goal.cx - view.cx) * k;
   view.cy += (goal.cy - view.cy) * k;
   const done =
@@ -146,7 +148,7 @@ function step(now) {
 export function checkFollow() {
   if (leader && moved()) unfollow('Stopped following.');
 }
-function follow(peer) {
+function follow(peer: PeerView) {
   stop();
   leader = peer.viewer;
   leaderName = peer.name;
@@ -156,7 +158,7 @@ function follow(peer) {
   render();
   announceNow();
 }
-function unfollow(message) {
+function unfollow(message?: string) {
   if (!leader) return;
   leader = goal = expected = null;
   clearTimeout(lostTimer);
@@ -175,16 +177,16 @@ addEventListener('resize', () => {
 });
 
 let announceNow = () => {};
-export function onPresence(send) {
+export function onPresence(send: (force: boolean) => void) {
   announceNow = () => send(true);
 }
 
 function render() {
   const others = [...peers.values()];
-  for (const b of document.querySelectorAll('.people')) {
+  for (const b of document.querySelectorAll<HTMLElement>('.people')) {
     b.hidden = !others.length;
     b.classList.toggle('on', !!leader);
-    b.querySelector('.n').textContent = others.length + 1;
+    b.querySelector('.n')!.textContent = String(others.length + 1);
     b.title = `${others.length + 1} viewing now` + (leader ? ` · following ${leaderName}` : '');
   }
   if (!others.length && $('peers').matches(':popover-open')) $('peers').hidePopover();
@@ -213,7 +215,7 @@ function render() {
                 ? 'Following someone'
                 : 'Follow';
       main.append(label, note);
-      main.setAttribute('aria-pressed', p.viewer === leader);
+      main.setAttribute('aria-pressed', String(p.viewer === leader));
       // Viewers following each other would chase each other's zoom.
       main.disabled = p.viewer !== leader && circle;
       main.onclick = () => {

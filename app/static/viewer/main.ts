@@ -39,6 +39,13 @@ view.z = start.z;
 draw();
 statusEl.hidden = true;
 canvas.classList.add('ready');
+declare global {
+  // Read by tests/browser.py and when debugging.
+  interface Window {
+    __viewer: object;
+  }
+}
+
 window.__viewer = {
   instanceCount: () => used / STRIDE,
   prepMs,
@@ -84,7 +91,7 @@ window.__viewer = {
     uTime: () => view.uTime,
     cursor: () => cursor,
   },
-  jump: (x, y, zz) => {
+  jump: (x: number, y: number, zz: number) => {
     stop();
     view.cx = x;
     view.cy = y;
@@ -92,9 +99,10 @@ window.__viewer = {
     draw();
   },
 };
-let rejoin = null;
+let rejoin: { id: string; editing: boolean; tool?: string } | null = null;
 try {
-  rejoin = JSON.parse(sessionStorage.getItem(REJOIN));
+  // A missing entry parses as null.
+  rejoin = JSON.parse(sessionStorage.getItem(REJOIN) as string);
   sessionStorage.removeItem(REJOIN);
 } catch {}
 if (rejoin && rejoin.id === manifest.id && rejoin.editing) {

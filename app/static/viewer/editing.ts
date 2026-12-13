@@ -64,6 +64,13 @@ import { uploadSpan } from './renderer.js';
 import { removedImages, images, hiddenImages, moveQuad, imageBox } from './images.js';
 import { dirty, vis, stop } from './camera.js';
 import { closePanels } from './panels.js';
+import type { Matrix } from './types.js';
+
+// An undoable change.
+interface Command {
+  do: () => void;
+  undo: () => void;
+}
 
 // ---- Editing. Changes are saved beside the note, never written into it.
 const SWATCHES = [0xff000000, 0xffbd5e18, 0xff46b045, 0xff2233ff];
@@ -71,19 +78,19 @@ const MARKERS = [0xff28eaff, 0xff63ec7b, 0xffffce46, 0xffbd76ff];
 let penColor = SWATCHES[0],
   markerColor = MARKERS[0];
 const inkColor = () => (view.tool === 'marker' ? markerColor : penColor);
-const undoStack = [],
-  redoStack = [];
+const undoStack: Command[] = [],
+  redoStack: Command[] = [];
 const syncHistory = () => {
-  $('undo').disabled = !undoStack.length;
-  $('redo').disabled = !redoStack.length;
+  $<HTMLButtonElement>('undo').disabled = !undoStack.length;
+  $<HTMLButtonElement>('redo').disabled = !redoStack.length;
 };
-const record = cmd => {
+const record = (cmd: Command) => {
   undoStack.push(cmd);
   redoStack.length = 0;
   syncHistory();
   save();
 };
-const run = cmd => {
+const run = (cmd: Command) => {
   cmd.do();
   record(cmd);
 };
@@ -108,7 +115,7 @@ const redo = () => {
 $('undo').onclick = undo;
 $('redo').onclick = redo;
 
-const flag = (s, value) => {
+const flag = (s: number, value: number): [number, number] => {
   let lo = Infinity,
     hi = 0;
   for (const [start, count] of [rangeMain[s], rangeLite[s]]) {
@@ -121,7 +128,7 @@ const flag = (s, value) => {
   }
   return [lo, hi];
 };
-const flagAll = (list, value) => {
+const flagAll = (list: number[], value: number) => {
   let lo = Infinity,
     hi = 0;
   for (const s of list) {
@@ -163,11 +170,10 @@ const syncStrip = () => {
   $('strip').hidden = !view.editing || !(hasSel || pen);
   $('selTools').hidden = !hasSel;
   const shown = view.selS.length ? colors[view.selS[0]] : inkColor();
-  document
-    .querySelectorAll('.swatch')
-    .forEach(b => b.classList.toggle('on', (+b.dataset.c & 0xffffff) === (shown & 0xffffff)));
+  for (const b of document.querySelectorAll<HTMLElement>('.swatch'))
+    b.classList.toggle('on', (+b.dataset.c! & 0xffffff) === (shown & 0xffffff));
 };
-function setSelection(strokes, imgs) {
+function setSelection(strokes: number[], imgs: number[]) {
   flagAll(view.selS, 0);
   allChunks.forEach(c => {
     c.sel = false;
@@ -185,8 +191,8 @@ function setSelection(strokes, imgs) {
   syncStrip();
   dirty();
 }
-const shownNow = s => !hidden.has(s) && writable(layer[s]) && vis[pal[s]] > 0.5;
-const inPolygon = (x, y, poly) => {
+const shownNow = (s: number) => !hidden.has(s) && writable(layer[s]) && vis[pal[s]] > 0.5;
+const inPolygon = (x: number, y: number, poly: number[]) => {
   let inside = false;
   for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
     const yi = poly[i + 1],
@@ -195,7 +201,7 @@ const inPolygon = (x, y, poly) => {
   }
   return inside;
 };
-const selectInside = (poly, add) => {
+const selectInside = (poly: number[], add: boolean) => {
   let x0 = Infinity,
     y0 = Infinity,
     x1 = -Infinity,
@@ -206,8 +212,8 @@ const selectInside = (poly, add) => {
     y0 = Math.min(y0, poly[i + 1]);
     y1 = Math.max(y1, poly[i + 1]);
   }
-  const picked = add ? new Set(view.selS) : new Set(),
-    pickedI = add ? new Set(view.selI) : new Set();
+  const picked = add ? new Set(view.selS) : new Set<number>(),
+    pickedI = add ? new Set(view.selI) : new Set<number>();
   for (let s = 0; s < strokeCount(); s++) {
     if (!shownNow(s) || boxes[4 * s] > x1 || boxes[4 * s + 2] < x0 || boxes[4 * s + 1] > y1 || boxes[4 * s + 3] < y0)
       continue;
@@ -226,7 +232,7 @@ const selectInside = (poly, add) => {
   setSelection([...picked], [...pickedI]);
   if (!view.selBox) toast('Nothing inside that loop. Draw around the writing.');
 };
-const strokeAt = (x, y, reach = 12 / view.z) => {
+const strokeAt = (x: number, y: number, reach = 12 / view.z) => {
   let best = -1,
     bestD = reach;
   for (let s = 0; s < strokeCount(); s++) {
@@ -256,7 +262,7 @@ const strokeAt = (x, y, reach = 12 / view.z) => {
   }
   return best;
 };
-function refreshBounds(s) {
+function refreshBounds(s: number) {
   measureStroke(s);
   const c = allChunks[chunkOf[s]],
     q = 4 * s;
@@ -265,7 +271,7 @@ function refreshBounds(s) {
   c.x1 = Math.max(c.x1, boxes[q + 2]);
   c.y1 = Math.max(c.y1, boxes[q + 3]);
 }
-const applyMatrix = (strokes, imgs, m) => {
+const applyMatrix = (strokes: number[], imgs: number[], m: Matrix) => {
   const k = scaleOf(m);
   let lo = Infinity,
     hi = 0;
@@ -307,7 +313,7 @@ const layoutChanged = () => {
   invalidateLayout();
   dirty();
 };
-const setHidden = (strokes, imgs, on) => {
+const setHidden = (strokes: number[], imgs: number[], on: boolean) => {
   let lo = Infinity,
     hi = 0;
   for (const s of strokes) {
@@ -324,7 +330,7 @@ const setHidden = (strokes, imgs, on) => {
   if (hi > lo) uploadSpan(lo, hi);
   layoutChanged();
 };
-const paint = (strokes, values) => {
+const paint = (strokes: number[], values: number[]) => {
   let lo = Infinity,
     hi = 0;
   strokes.forEach((s, n) => {
@@ -350,13 +356,19 @@ const paint = (strokes, values) => {
 };
 // New strokes go at the end of the instance data, as a chunk of their own.
 const appendStroke = (
-  pts,
-  width,
-  color,
-  flags,
-  dash,
-  scale,
-  { group = active, key, time = lastWrite(), order, original } = {},
+  pts: ArrayLike<number>,
+  width: number,
+  color: number,
+  flags: number,
+  dash: number,
+  scale: ArrayLike<number> | null | undefined,
+  {
+    group = active,
+    key,
+    time = lastWrite(),
+    order,
+    original,
+  }: { group?: string; key?: string; time?: number; order?: number; original?: number } = {},
 ) => {
   const s = addRecord(pts, width, color, flags, dash, time, scale, key, group, order);
   if (original === undefined) {
@@ -377,7 +389,7 @@ const appendStroke = (
   invalidateLayout();
   return s;
 };
-const emitChunk = s => {
+const emitChunk = (s: number) => {
   measureStroke(s);
   const start = used / STRIDE;
   chunkOf[s] = allChunks.length;
@@ -403,8 +415,8 @@ const emitChunk = s => {
 // A stroke that fits its old slots keeps its place in the paint order. Otherwise it is drawn on top,
 // and its old capsules stay hidden in their chunks until the next repack.
 let retired = 0;
-export function redrawStrokes(list) {
-  const moved = [];
+export function redrawStrokes(list: number[]) {
+  const moved: number[] = [];
   let lo = Infinity,
     hi = 0;
   for (const s of list) {
@@ -445,7 +457,7 @@ export function redrawStrokes(list) {
   layoutChanged();
 }
 
-function setEditing(on) {
+function setEditing(on: boolean) {
   if (archived) return;
   view.editing = on;
   if (!on) $('layers').hidePopover();
@@ -463,25 +475,25 @@ function setEditing(on) {
   }
   syncStrip();
 }
-function setTool(name) {
+function setTool(name: string) {
   view.tool = name;
   showSwatches(name === 'marker' ? MARKERS : SWATCHES);
-  document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === name));
+  for (const b of document.querySelectorAll<HTMLElement>('.tool')) b.classList.toggle('on', b.dataset.tool === name);
   if (name !== 'select') setSelection([], []);
   syncStrip();
 }
 $('pick').onclick = () => setEditing(true);
 $('done').onclick = () => setEditing(false);
-document.querySelectorAll('.tool').forEach(b => {
-  b.onclick = () => setTool(b.dataset.tool);
+document.querySelectorAll<HTMLElement>('.tool').forEach(b => {
+  b.onclick = () => setTool(b.dataset.tool!);
 });
-const showSwatches = palette =>
+const showSwatches = (palette: number[]) =>
   $('swatches').replaceChildren(
     ...palette.map(c => {
       const b = document.createElement('button'),
         dot = document.createElement('i');
       b.className = 'swatch';
-      b.dataset.c = c;
+      b.dataset.c = String(c);
       b.setAttribute('aria-label', colorName(c & 0xffffff));
       dot.style.background = `rgb(${c & 255},${(c >> 8) & 255},${(c >> 16) & 255})`;
       b.append(dot);
@@ -489,7 +501,7 @@ const showSwatches = palette =>
         if (view.selS.length) {
           const list = view.selS.slice(),
             old = list.map(s => colors[s]),
-            next = list.map((s, i) => (c & 0xffffff) | (old[i] & 0xff000000));
+            next = list.map((_s, i) => (c & 0xffffff) | (old[i] & 0xff000000));
           run({ do: () => paint(list, next), undo: () => paint(list, old) });
         } else if (view.tool === 'marker') markerColor = c;
         else penColor = c;
@@ -508,7 +520,7 @@ const removeSelection = () => {
 const duplicateSelection = () => {
   if (!view.selS.length) return toast('Pasted images can’t be duplicated yet.');
   const gap = 34 / view.z,
-    made = [];
+    made: number[] = [];
   for (const s of view.selS) {
     const o = offsets[s],
       pts = Array.from(P.subarray(2 * o, 2 * (o + counts[s])));
@@ -551,9 +563,9 @@ export {
   removeSelection,
 };
 
-export function erasePath(path, radius, whole) {
-  const originals = [],
-    made = [];
+export function erasePath(path: number[][], radius: number, whole: boolean) {
+  const originals: number[] = [],
+    made: number[] = [];
   let left = Infinity,
     top = Infinity,
     right = -Infinity,
@@ -568,7 +580,7 @@ export function erasePath(path, radius, whole) {
     const k = 4 * s;
     if (boxes[k] > right || boxes[k + 2] < left || boxes[k + 1] > bottom || boxes[k + 3] < top || !shownNow(s))
       continue;
-    let pieces;
+    let pieces: { p: number[]; q: number[] }[] | null;
     if (dashes[s]) {
       // Only the painted dots can be hit. Keep survivors at their original positions.
       const [start, count] = rangeMain[s];
@@ -596,7 +608,7 @@ export function erasePath(path, radius, whole) {
       );
   }
   if (!originals.length) return;
-  const swap = (off, on) => {
+  const swap = (off: number[], on: number[]) => {
     setHidden(off, [], true);
     setHidden(on, [], false);
   };
@@ -609,7 +621,7 @@ export function renderLayers() {
     ...Array.from(names, ([id, name]) => {
       const row = document.createElement('div');
       row.className = 'layerRow';
-      const button = (label, action) => {
+      const button = (label: string, action: () => void) => {
         const b = document.createElement('button');
         b.className = 'only';
         b.textContent = label;
@@ -624,7 +636,7 @@ export function renderLayers() {
         $('layers').hidePopover();
       });
       choose.className = 'row' + (id === active ? ' here' : '');
-      choose.setAttribute('aria-pressed', id === active);
+      choose.setAttribute('aria-pressed', String(id === active));
       choose.disabled = !writable(id);
       const label = document.createElement('span');
       label.className = 'label';
@@ -640,12 +652,12 @@ export function renderLayers() {
     }).reverse(),
   );
 }
-function toggleLayer(id, setting) {
+function toggleLayer(id: string, setting: Set<string>) {
   setSelection([], []);
   if (setting.has(id)) setting.delete(id);
   else setting.add(id);
   if (setting === muted) {
-    const list = [];
+    const list: number[] = [];
     for (let s = 0; s < strokeCount(); s++) if (layer[s] === id && !removed.has(s)) list.push(s);
     flagAll(list, muted.has(id) ? HIDDEN : 0);
     layoutChanged();
@@ -653,8 +665,9 @@ function toggleLayer(id, setting) {
   savePreferences();
   renderLayers();
 }
-function nameLayer(id) {
-  const name = prompt('Layer name', names.get(id) || 'Layer ' + names.size)?.trim();
+// Without an id, this makes a new layer.
+function nameLayer(id?: string) {
+  const name = prompt('Layer name', names.get(id as string) || 'Layer ' + names.size)?.trim();
   if (!name) return;
   if (name.length > 64) return toast('Use up to 64 characters.');
   const key = id || crypto.randomUUID();
@@ -669,10 +682,10 @@ $('layers').addEventListener('beforetoggle', e => {
 $('addLayer').onclick = () => nameLayer();
 renderLayers();
 
-function moveToLayer(id) {
+function moveToLayer(id: string) {
   const list = view.selS.slice(),
     before = list.map(s => layer[s]);
-  const assign = ids => {
+  const assign = (ids: string[]) => {
     list.forEach((s, i) => {
       layer[s] = ids[i];
       if (s < N0) {
@@ -695,9 +708,9 @@ $('size').onchange = () => {
   if (view.tool !== 'select' || !view.selS.length) return;
   const list = view.selS.slice(),
     before = list.map(s => widths[s]),
-    width = $('size').valueAsNumber;
+    width = $<HTMLInputElement>('size').valueAsNumber;
   const old = list.map(s => overrides.get(s));
-  const resizeInk = (values, restore) => {
+  const resizeInk = (values: number[], restore: boolean) => {
     let lo = Infinity,
       hi = 0;
     list.forEach((s, i) => {
@@ -705,7 +718,7 @@ $('size').onchange = () => {
       widths[s] = values[i];
       if (s < N0) {
         if (restore && old[i] == null) overrides.delete(s);
-        else overrides.set(s, restore ? old[i] : values[i] / scaleOf(cum.strokes.get(s) || identity));
+        else overrides.set(s, restore ? old[i]! : values[i] / scaleOf(cum.strokes.get(s) || identity));
       }
       for (const [start, count] of [rangeMain[s], rangeLite[s]]) {
         for (let j = start; j < start + count; j++) data[j * STRIDE + 4] *= ratio;

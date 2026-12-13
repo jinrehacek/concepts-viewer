@@ -1,10 +1,32 @@
-const $ = id => document.getElementById(id);
-const fmt = n => n.toLocaleString('en-US');
-const say = (text, err) => {
+// A note as /api/notes lists it.
+interface NoteRow {
+  id: string;
+  title: string;
+  uploaded: number;
+  stats: { strokes: number; images: number };
+}
+interface Folder {
+  name: string;
+  open: boolean;
+  notes: string[];
+}
+// Where a dragged row would land. line is the row the drop marker sits against.
+interface Drop {
+  into: string;
+  ref: string | null;
+  after: boolean;
+  line?: Element | null;
+  indent?: boolean;
+  onto?: HTMLElement;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const fmt = (n: number) => n.toLocaleString('en-US');
+const say = (text: string, err?: boolean) => {
   $('msg').textContent = text;
   $('msg').classList.toggle('err', !!err);
 };
-const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n: number, word: string) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
 
 const ICON = {
   del: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg>',
@@ -13,13 +35,13 @@ const ICON = {
   chev: '<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7.5l5 5 5-5"/></svg>',
   folder: '<svg class="ficon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5v9.5h15V7.5H9.5L8 5.5Z"/></svg>',
 };
-const el = (tag, cls, html) => {
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (html) e.innerHTML = html;
   return e;
 };
-const action = (cls, title, label, icon, fn) => {
+const action = (cls: string, title: string, label: string, icon: string, fn: () => void) => {
   const b = el('button', `act ${cls}`, icon);
   b.type = 'button';
   b.title = title;
@@ -29,14 +51,14 @@ const action = (cls, title, label, icon, fn) => {
 };
 
 // The layout: top-level order of note ids and 'f:<id>' folders, and each folder's notes. Stored on the server.
-let notes = new Map(),
-  layout = { order: [], folders: {} };
-const folderKey = id => `f:${id}`;
+let notes = new Map<string, NoteRow>(),
+  layout: { order: string[]; folders: Record<string, Folder> } = { order: [], folders: {} };
+const folderKey = (id: string) => `f:${id}`;
 
 // Drop notes that were deleted, and put new ones at the top, newest first.
 function normalize() {
-  const seen = new Set(),
-    keep = id => notes.has(id) && !seen.has(id) && seen.add(id);
+  const seen = new Set<string>(),
+    keep = (id: string) => notes.has(id) && !seen.has(id) && seen.add(id);
   for (const f of Object.values(layout.folders)) f.notes = f.notes.filter(keep);
   layout.order = layout.order.filter(e => (e.startsWith('f:') ? layout.folders[e.slice(2)] : keep(e)));
   for (const id of Object.keys(layout.folders))
@@ -54,19 +76,19 @@ async function save() {
     headers: { 'X-Concepts-Action': '1', 'Content-Type': 'application/json' },
     body: JSON.stringify(layout),
   }).catch(() => null);
-  if (!res || !res.ok) say('The new order couldn’t be saved. Reload and try again.', true);
+  if (!res?.ok) say('The new order couldn’t be saved. Reload and try again.', true);
 }
 
 async function refresh() {
   const [res, lib] = await Promise.all([fetch('/api/notes'), fetch('/api/library').catch(() => null)]);
   if (!res.ok) return say('Your notes couldn’t be listed. Reload the page.', true);
-  notes = new Map((await res.json()).map(r => [r.id, r]));
-  if (lib && lib.ok) layout = await lib.json();
+  notes = new Map(((await res.json()) as NoteRow[]).map(r => [r.id, r]));
+  if (lib?.ok) layout = await lib.json();
   normalize();
   render();
 }
 
-function noteRow(row, parent) {
+function noteRow(row: NoteRow, parent: string | null) {
   const li = el('li', 'row note'),
     a = el('a'),
     name = el('span', 'name'),
@@ -97,7 +119,7 @@ function noteRow(row, parent) {
   return li;
 }
 
-function folderItem(fid) {
+function folderItem(fid: string) {
   const f = layout.folders[fid],
     li = el('li', 'folder' + (f.open ? '' : ' closed')),
     head = el('div', 'row fhead'),
@@ -129,7 +151,7 @@ function folderItem(fid) {
   if (f.open) {
     const sub = el('ul', 'sub');
     sub.dataset.folder = fid;
-    if (f.notes.length) sub.append(...f.notes.map(id => noteRow(notes.get(id), fid)));
+    if (f.notes.length) sub.append(...f.notes.map(id => noteRow(notes.get(id)!, fid)));
     else sub.append(Object.assign(el('li', 'hint'), { textContent: 'Empty. Drop notes on the folder name.' }));
     li.append(sub);
   }
@@ -139,7 +161,7 @@ function folderItem(fid) {
 function render() {
   const list = $('list');
   list.replaceChildren(
-    ...layout.order.map(e => (e.startsWith('f:') ? folderItem(e.slice(2)) : noteRow(notes.get(e), null))),
+    ...layout.order.map(e => (e.startsWith('f:') ? folderItem(e.slice(2)) : noteRow(notes.get(e)!, null))),
     Object.assign(el('div'), { id: 'mark' }),
   );
   list.hidden = !layout.order.length;
@@ -156,7 +178,7 @@ $('newFolder').onclick = () => {
   save();
 };
 
-function renameFolder(fid) {
+function renameFolder(fid: string) {
   const f = layout.folders[fid],
     name = prompt('Folder name', f.name);
   if (name === null || !name.trim()) return;
@@ -165,7 +187,7 @@ function renameFolder(fid) {
   save();
 }
 
-function removeFolder(fid) {
+function removeFolder(fid: string) {
   const f = layout.folders[fid];
   if (
     f.notes.length &&
@@ -182,39 +204,48 @@ function removeFolder(fid) {
 // ---- Drag to reorder, by the grip on each row. Pointer events, so it works with touch too.
 // A drop is { into: folder id or '' for the top level, ref: the entry it goes next to, after }. A note dropped on
 // the middle of a folder row goes to the end of that folder.
-let drag = null;
-function startDrag(e, li, kind, id) {
+let drag: {
+  li: HTMLElement;
+  kind: string;
+  id: string;
+  y0: number;
+  scroll0: number;
+  rows: HTMLElement[];
+  drop: Drop | null;
+} | null = null;
+function startDrag(e: PointerEvent, li: HTMLElement, kind: string, id: string) {
   if (e.button > 0) return;
   e.preventDefault();
-  const rows = [...$('list').querySelectorAll('.row')].filter(r => !li.contains(r));
+  const rows = [...$('list').querySelectorAll<HTMLElement>('.row')].filter(r => !li.contains(r));
   drag = { li, kind, id, y0: e.clientY, scroll0: scrollY, rows, drop: null };
   li.classList.add('lifted');
   document.body.classList.add('dragging');
-  const grip = e.currentTarget;
+  const grip = e.currentTarget as HTMLElement;
   grip.setPointerCapture(e.pointerId);
   grip.onpointermove = moveDrag;
   grip.onpointerup = grip.onpointercancel = endDrag;
 }
 
-function findDrop(y) {
-  const { rows, kind } = drag;
-  let r = rows.find(x => x.getBoundingClientRect().bottom > y) || rows[rows.length - 1];
+// Runs only during a drag.
+function findDrop(y: number): Drop | null {
+  const { rows, kind } = drag!;
+  const r = rows.find(x => x.getBoundingClientRect().bottom > y) || rows[rows.length - 1];
   if (!r) return null;
   const box = r.getBoundingClientRect(),
     below = y > box.top + box.height / 2;
   if (r.classList.contains('fhead')) {
-    const fid = r.dataset.folder,
+    const fid = r.dataset.folder!,
       f = layout.folders[fid],
       edge = box.height * 0.3;
     if (kind === 'folder') return { into: '', ref: folderKey(fid), after: below, line: below ? r.parentElement : r };
     if (y < box.top + edge) return { into: '', ref: folderKey(fid), after: false, line: r };
-    const inside = f.notes.filter(n => n !== drag.id);
+    const inside = f.notes.filter(n => n !== drag!.id);
     if (y > box.bottom - edge && f.open && inside.length)
       return {
         into: fid,
         ref: inside[0],
         after: false,
-        line: drag.rows.find(x => x.dataset.id === inside[0]),
+        line: drag!.rows.find(x => x.dataset.id === inside[0]),
         indent: true,
       };
     if (y > box.bottom - edge && !f.open) return { into: '', ref: folderKey(fid), after: true, line: r.parentElement };
@@ -225,36 +256,38 @@ function findDrop(y) {
     const head = r.closest('.folder');
     return { into: '', ref: folderKey(parent), after: true, line: head };
   }
-  return { into: parent, ref: r.dataset.id, after: below, line: r, indent: !!parent };
+  return { into: parent!, ref: r.dataset.id!, after: below, line: r, indent: !!parent };
 }
 
-function moveDrag(e) {
+function moveDrag(e: PointerEvent) {
   if (!drag) return;
   if (e.clientY < 70) scrollBy(0, -14);
   else if (e.clientY > innerHeight - 70) scrollBy(0, 14);
   drag.li.style.transform = `translateY(${e.clientY - drag.y0 + scrollY - drag.scroll0}px)`;
-  const d = (drag.drop = findDrop(e.clientY)),
+  drag.drop = findDrop(e.clientY);
+  const d = drag.drop,
     mark = $('mark'),
     list = $('list').getBoundingClientRect();
-  document.querySelectorAll('.into').forEach(x => x.classList.remove('into'));
+  for (const x of document.querySelectorAll('.into')) x.classList.remove('into');
   mark.style.display = 'none';
   if (!d) return;
   if (d.onto) return d.onto.classList.add('into');
-  const box = d.line.getBoundingClientRect(),
+  const box = d.line!.getBoundingClientRect(),
     at = d.after ? box.bottom + 1 : box.top - 3;
   Object.assign(mark.style, { display: 'block', top: `${at - list.top}px`, left: d.indent ? '2.1rem' : '0' });
 }
 
-function endDrag(e) {
+function endDrag(e: PointerEvent) {
   if (!drag) return;
   const { li, kind, id, drop } = drag;
-  e.currentTarget.onpointermove = e.currentTarget.onpointerup = e.currentTarget.onpointercancel = null;
+  const grip = e.currentTarget as HTMLElement;
+  grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
   drag = null;
   li.classList.remove('lifted');
   li.style.transform = '';
   document.body.classList.remove('dragging');
   $('mark').style.display = 'none';
-  document.querySelectorAll('.into').forEach(x => x.classList.remove('into'));
+  for (const x of document.querySelectorAll('.into')) x.classList.remove('into');
   if (!drop || e.type === 'pointercancel') return;
   const key = kind === 'folder' ? folderKey(id) : id;
   const lists = [layout.order, ...Object.values(layout.folders).map(f => f.notes)];
@@ -272,7 +305,7 @@ function endDrag(e) {
   save();
 }
 
-async function rename(row) {
+async function rename(row: NoteRow) {
   const title = prompt('New name for this note. Uploading the file again keeps it.', row.title);
   if (title === null || !title.trim() || title.trim() === row.title) return;
   const res = await fetch(`/api/notes/${row.id}`, {
@@ -280,7 +313,7 @@ async function rename(row) {
     headers: { 'X-Concepts-Action': '1', 'Content-Type': 'application/json' },
     body: JSON.stringify({ title }),
   });
-  let body = {};
+  let body: { error?: string; title?: string } = {};
   try {
     body = await res.json();
   } catch {}
@@ -289,7 +322,7 @@ async function rename(row) {
   refresh();
 }
 
-async function remove(row) {
+async function remove(row: NoteRow) {
   if (
     !confirm(`Delete “${row.title}” from the viewer? Links to it will stop working. Your Concepts file isn’t touched.`)
   )
@@ -303,8 +336,8 @@ async function remove(row) {
   refresh();
 }
 
-function send(file, onprogress) {
-  return new Promise(resolve => {
+function send(file: File, onprogress: (fraction: number) => void) {
+  return new Promise<{ url?: string; error?: string }>(resolve => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/notes');
     xhr.setRequestHeader('X-Concepts-Action', '1');
@@ -313,7 +346,7 @@ function send(file, onprogress) {
       if (e.lengthComputable) onprogress(e.loaded / e.total);
     };
     xhr.onload = () => {
-      let body = {};
+      let body: { url?: string; error?: string } = {};
       try {
         body = JSON.parse(xhr.responseText);
       } catch {}
@@ -325,14 +358,14 @@ function send(file, onprogress) {
 }
 
 // One at a time: the server builds notes one by one anyway, and a long batch shows steady progress.
-async function upload(files) {
+async function upload(files: FileList | File[]) {
   files = [...files];
   if (!files.length) return;
-  const button = $('drop'),
+  const button = $<HTMLButtonElement>('drop'),
     label = $('label'),
     original = label.textContent,
-    failed = [];
-  let last;
+    failed: string[] = [];
+  let last: { url?: string; error?: string } | undefined;
   button.disabled = true;
   say('');
   for (const [i, file] of files.entries()) {
@@ -343,10 +376,11 @@ async function upload(files) {
     });
     if (last.error) failed.push(`${file.name}: ${last.error}`);
   }
-  if (files.length === 1 && last.url) return location.assign(last.url);
+  // At least one file was sent.
+  if (files.length === 1 && last!.url) return location.assign(last!.url);
   button.disabled = false;
   label.textContent = original;
-  $('file').value = '';
+  $<HTMLInputElement>('file').value = '';
   const ok = files.length - failed.length;
   if (failed.length)
     say(
@@ -358,7 +392,7 @@ async function upload(files) {
 }
 
 $('drop').onclick = () => $('file').click();
-$('file').onchange = e => upload(e.target.files);
+$('file').onchange = e => upload((e.target as HTMLInputElement).files!);
 addEventListener('dragover', e => {
   e.preventDefault();
   document.body.classList.add('over');
@@ -369,6 +403,6 @@ addEventListener('dragleave', e => {
 addEventListener('drop', e => {
   e.preventDefault();
   document.body.classList.remove('over');
-  upload(e.dataTransfer.files);
+  upload(e.dataTransfer!.files);
 });
 refresh();

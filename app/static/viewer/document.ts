@@ -1,5 +1,6 @@
 import { active, names, muted, imported } from './layers.js';
 import { buf, edits } from './boot.js';
+import type { Matrix } from './types.js';
 
 // ---- Stroke store. Everything is indexed by stroke number; new ink is appended after the file's strokes.
 const CELL = 1024,
@@ -14,7 +15,8 @@ const CELL = 1024,
 const head = new DataView(buf),
   N0 = head.getUint32(0, true),
   nPts0 = head.getUint32(4, true);
-const fileArray = (T, i) => Array.from(new T(buf, 8 + 4 * i * N0, N0));
+const fileArray = (T: Float32ArrayConstructor | Uint32ArrayConstructor, i: number): number[] =>
+  Array.from(new T(buf, 8 + 4 * i * N0, N0));
 const widths = fileArray(Float32Array, 0),
   colors = fileArray(Uint32Array, 1),
   counts = fileArray(Uint32Array, 2);
@@ -36,13 +38,13 @@ const file = {
   dashes: new Float32Array(buf, 8 + 16 * N0, N0),
   points: new Float32Array(buf, 8 + 24 * N0, 2 * nPts0),
 };
-const offsets = [];
+const offsets: number[] = [];
 for (let s = 0, o = 0; s < N0; o += counts[s++]) offsets[s] = o;
 const strokeCount = () => counts.length;
 
-const cum = { strokes: new Map(), images: new Map() }; // running transform of each file item, relative to the upload
-const identity = [1, 0, 0, 1, 0, 0];
-const mul = (p, q) => [
+const cum = { strokes: new Map<number, Matrix>(), images: new Map<number, Matrix>() }; // running transform of each file item, relative to the upload
+const identity: Matrix = [1, 0, 0, 1, 0, 0];
+const mul = (p: Matrix, q: Matrix): Matrix => [
   p[0] * q[0] + p[2] * q[1],
   p[1] * q[0] + p[3] * q[1],
   p[0] * q[2] + p[2] * q[3],
@@ -50,13 +52,13 @@ const mul = (p, q) => [
   p[0] * q[4] + p[2] * q[5] + p[4],
   p[1] * q[4] + p[3] * q[5] + p[5],
 ];
-const invert = m => {
+const invert = (m: Matrix): Matrix => {
   const d = m[0] * m[3] - m[1] * m[2];
   return [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d];
 };
-const scaleOf = m => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
-const asMatrix = v => (v.length === 2 ? [1, 0, 0, 1, v[0], v[1]] : v);
-const movePoints = (s, m) => {
+const scaleOf = (m: Matrix) => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+const asMatrix = (v: Matrix): Matrix => (v.length === 2 ? [1, 0, 0, 1, v[0], v[1]] : v);
+const movePoints = (s: number, m: Matrix) => {
   for (let i = offsets[s], e = i + counts[s]; i < e; i++) {
     const x = P[2 * i],
       y = P[2 * i + 1];
@@ -65,7 +67,7 @@ const movePoints = (s, m) => {
   }
 };
 // Imported width overrides are stored before the item's accumulated transform.
-const overrides = new Map();
+const overrides = new Map<number, number>();
 for (const [key, width] of Object.entries(edits.widths || {})) {
   const s = +key;
   if (s >= 0 && s < N0) {
@@ -84,7 +86,7 @@ for (const [k, v] of Object.entries(edits.strokes || {})) {
 }
 for (const [k, v] of Object.entries(edits.colors || {})) if (+k < N0) colors[+k] = v;
 const recolored = new Set(Object.keys(edits.colors || {}).map(Number));
-const addPoints = (pts, scale) => {
+const addPoints = (pts: ArrayLike<number>, scale: ArrayLike<number> | null | undefined) => {
   const n = pts.length / 2;
   if (2 * (nPts + n) > P.length) {
     const q = new Float32Array(P.length * 2 + pts.length);
@@ -104,7 +106,7 @@ const addPoints = (pts, scale) => {
   return o;
 };
 // Point counts can change when another editor replaces a stroke. The old points stay as unused space.
-const setPoints = (s, pts, scale) => {
+const setPoints = (s: number, pts: ArrayLike<number>, scale: ArrayLike<number> | null | undefined) => {
   if (pts.length / 2 === counts[s]) {
     P.set(pts, 2 * offsets[s]);
     if (scale) Q.set(scale, offsets[s]);
@@ -116,19 +118,19 @@ const setPoints = (s, pts, scale) => {
 };
 const STRAIGHT = 1,
   WASH = 2;
-const washOf = s => (straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0);
-const inkIds = [];
+const washOf = (s: number) => (straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0);
+const inkIds: string[] = [];
 // A stable tie breaker for strokes with the same timestamp, including split ink.
 const replayOrder = times.map((_, s) => s);
 // Concurrent writers can choose the same order. Only pieces of the same stroke share a rank.
-const replaySource = [];
+const replaySource: (string | undefined)[] = [];
 let nextOrder = N0;
-const originalLayer = Array(N0).fill('source');
+const originalLayer = Array<string>(N0).fill('source');
 for (const { id, start, count } of imported) {
-  if (count) originalLayer.fill(id, start, start + count);
+  if (count) originalLayer.fill(id, start, start! + count);
 }
 const layer = originalLayer.slice();
-const assignments = new Map();
+const assignments = new Map<number, string>();
 for (const [key, id] of Object.entries(edits.assignments || {})) {
   const s = +key;
   if (s >= 0 && s < N0 && names.has(id)) {
@@ -137,19 +139,19 @@ for (const [key, id] of Object.entries(edits.assignments || {})) {
   }
 }
 const removed = new Set(edits.hidden || []);
-const hidden = { has: s => removed.has(s) || muted.has(layer[s]) };
+const hidden = { has: (s: number) => removed.has(s) || muted.has(layer[s]) };
 const addRecord = (
-  pts,
-  width,
-  color,
-  flags,
-  dash,
-  t,
-  scale,
-  id = crypto.randomUUID(),
-  group = active,
-  order = nextOrder,
-  source,
+  pts: ArrayLike<number>,
+  width: number,
+  color: number,
+  flags: number,
+  dash: number,
+  t: number,
+  scale: ArrayLike<number> | null | undefined,
+  id: string = crypto.randomUUID(),
+  group: string = active,
+  order: number = nextOrder,
+  source?: string,
 ) => {
   replaySource[strokeCount()] = order < N0 ? undefined : source || id;
   replayOrder.push(order);
@@ -183,8 +185,8 @@ for (const i of edits.ink || [])
 
 // ---- Ranks and colours
 const lastWrite = () => times.reduce((a, b) => Math.max(a, b), 0);
-const byTime = [],
-  rank = [];
+const byTime: number[] = [],
+  rank: number[] = [];
 const sorted = times
   .map((_, s) => s)
   .sort(
@@ -206,7 +208,7 @@ for (const s of sorted) {
 }
 // Colours with the same name share one entry, so black and almost-black are one ink.
 // Highlights stay apart from pen ink of the same colour.
-const colorName = key => {
+const colorName = (key: number) => {
   const r = key & 255,
     g = (key >> 8) & 255,
     b = (key >> 16) & 255,
@@ -229,9 +231,9 @@ const colorName = key => {
               ? 'Purple'
               : 'Pink';
 };
-const paletteNames = [],
-  paletteTotal = [];
-const paletteOf = s => {
+const paletteNames: string[] = [],
+  paletteTotal: number[] = [];
+const paletteOf = (s: number) => {
   // A nearly opaque pen still counts as pen ink here, though it draws like a highlight.
   const name = colorName(colors[s] & 0xffffff) + (straight[s] & WASH || colors[s] >>> 24 < 200 ? ' highlight' : '');
   let i = paletteNames.indexOf(name);
@@ -245,8 +247,8 @@ const paletteOf = s => {
   return i;
 };
 // The swatch shows the entry's most used colour.
-const paletteSwatch = i => {
-  const n = new Map();
+const paletteSwatch = (i: number) => {
+  const n = new Map<number, number>();
   for (let s = 0; s < pal.length; s++)
     if (pal[s] === i && !hidden.has(s)) {
       const k = colors[s] & 0xffffff;

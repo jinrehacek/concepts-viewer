@@ -12,44 +12,56 @@ import {
 } from './document.js';
 import { profile } from './boot.js';
 import { boxes } from './geometry.js';
+import type { Box } from './types.js';
+
+// A heading: its strokes, bounds, when it was written, and 1 for a main heading or 2 for a subheading.
+export interface Section {
+  strokes: number[];
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  t: number;
+  level: number;
+}
 
 // ---- Sections: found from how the notes are written, so they work for any file.
 // A heading is writing with an underline of the same colour, or writing clearly bigger than the rest.
-const isBlack = s => {
+const isBlack = (s: number) => {
   const c = colors[s],
     r = c & 255,
     g = (c >> 8) & 255,
     b = (c >> 16) & 255;
   return r < 60 && g < 60 && b < 60;
 };
-const sameRgb = (a, b) => (colors[a] & 0xffffff) === (colors[b] & 0xffffff);
-function detectSections() {
+const sameRgb = (a: number, b: number) => (colors[a] & 0xffffff) === (colors[b] & 0xffffff);
+function detectSections(): Section[] {
   // Highlights are wide marks over writing, never headings or underlines.
-  const live = [];
+  const live: number[] = [];
   for (let s = 0; s < strokeCount(); s++) if (!hidden.has(s) && !washOf(s)) live.push(s);
   if (!live.length) return [];
   // Headings are written in one ink: the profile's heading colours, or else the note's most used ink.
   // That leaves out side notes in another colour, which are often underlined too.
-  const inkName = s => colorName(colors[s] & 0xffffff);
+  const inkName = (s: number) => colorName(colors[s] & 0xffffff);
   let headingInk = profile.headingColors;
   if (!Array.isArray(headingInk) || !headingInk.length) {
-    const count = new Map();
+    const count = new Map<string, number>();
     for (const s of live) count.set(inkName(s), (count.get(inkName(s)) || 0) + 1);
     headingInk = [[...count].sort((a, b) => b[1] - a[1])[0][0]];
   }
-  const headingInkOk = s => headingInk.includes(inkName(s));
+  const headingInkOk = (s: number) => headingInk!.includes(inkName(s));
   const G = 128,
-    grid = new Map();
+    grid = new Map<string, number[]>();
   for (const s of live) {
     const k =
       Math.floor((boxes[4 * s] + boxes[4 * s + 2]) / 2 / G) +
       ':' +
       Math.floor((boxes[4 * s + 1] + boxes[4 * s + 3]) / 2 / G);
     if (!grid.has(k)) grid.set(k, []);
-    grid.get(k).push(s);
+    grid.get(k)!.push(s);
   }
-  const near = (x0, y0, x1, y1) => {
-    const out = [];
+  const near = (x0: number, y0: number, x1: number, y1: number) => {
+    const out: number[] = [];
     for (let i = Math.floor(x0 / G) - 1; i <= Math.floor(x1 / G) + 1; i++)
       for (let j = Math.floor(y0 / G) - 1; j <= Math.floor(y1 / G) + 1; j++) {
         for (const s of grid.get(i + ':' + j) || []) {
@@ -62,8 +74,8 @@ function detectSections() {
   };
   const sorted = live.map(s => widths[s]).sort((a, b) => a - b),
     median = sorted[sorted.length >> 1] || 1;
-  const found = [];
-  const addHeading = (strokes, under) => {
+  const found: Section[] = [];
+  const addHeading = (strokes: number[]) => {
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -98,13 +110,13 @@ function detectSections() {
     // Black underlines are usually maths, so a black heading has to stand alone on its line.
     if (isBlack(s) && near(x0 - 150, y0 - 60, x0 - 4, y0).length + near(x1 + 4, y0 - 60, x1 + 150, y0).length > 2)
       continue;
-    addHeading([...same, s], s);
+    addHeading([...same, s]);
   }
   // Big writing without an underline.
   const big = live.filter(
     s => widths[s] >= median * 1.7 && headingInkOk(s) && !(isBlack(s) && widths[s] < median * 2.5),
   );
-  const seen = new Set();
+  const seen = new Set<number>();
   for (const s of big) {
     if (seen.has(s)) continue;
     const group = [s];
@@ -123,7 +135,7 @@ function detectSections() {
   }
   // A title over several lines, or with a gap between words, is found in pieces. Join pieces that sit
   // directly under each other or next to each other on one line.
-  const joins = (a, b) => {
+  const joins = (a: Section, b: Section) => {
     const ha = a.y1 - a.y0,
       hb = b.y1 - b.y0,
       h = Math.max(ha, hb);
@@ -157,7 +169,7 @@ function detectSections() {
   }
   // Writing is wider than tall. Squarer finds are small drawings, such as matrices with an underline.
   // Writing has letters: strokes taller than a line is thick. Finds made only of flat lines are dividers or boxes.
-  const letters = h =>
+  const letters = (h: Section) =>
     h.strokes.filter(
       s => !(straight[s] & STRAIGHT) && boxes[4 * s + 3] - boxes[4 * s + 1] - widths[s] * PRESSURE_ROOM > 12,
     ).length;
@@ -165,10 +177,10 @@ function detectSections() {
   // Hand-tuned fixes from the profile, in canvas coordinates [x0, y0, x1, y1]:
   // hide drops a found heading whose centre lies in the box, add makes the strokes inside a box a heading.
   const sec = profile.sections || {},
-    inBox = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+    inBox = (b: Box, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
   for (const b of sec.hide || []) result = result.filter(h => !inBox(b, (h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2));
   for (const a of sec.add || []) {
-    const b = a.box || a,
+    const b = ((a as { box?: Box }).box || a) as Box,
       strokes = live.filter(s =>
         inBox(b, (boxes[4 * s] + boxes[4 * s + 2]) / 2, (boxes[4 * s + 1] + boxes[4 * s + 3]) / 2),
       );
@@ -186,7 +198,7 @@ function detectSections() {
       y1 = Math.max(y1, boxes[4 * s + 3]);
       t = Math.min(t, times[s]);
     }
-    result.push({ strokes, x0, y0, x1, y1, t, level: a.level || 1 });
+    result.push({ strokes, x0, y0, x1, y1, t, level: (a as { level?: number }).level || 1 });
   }
   return result.sort((a, b) => a.t - b.t);
 }

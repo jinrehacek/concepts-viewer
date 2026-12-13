@@ -4,13 +4,24 @@ import { W, H, draw } from './camera.js';
 import { saves, onMerge, reloadMerged } from './persistence.js';
 import { reconcile } from './remote.js';
 import { seen, gone, viewMessage, resetPresence, onPresence, renewViewer } from './presence.js';
+import type { InkStyle } from './pointers.js';
+import type { Edits, PeerMessage, PeerView } from './types.js';
+
+interface Preview {
+  peer: string;
+  key: string;
+  line: SVGPolylineElement;
+  layer: string;
+  timer?: number;
+}
 
 const drawing = manifest.generation || manifest.fingerprint;
-let socket,
+let socket: WebSocket | null | undefined,
   retry = 500,
-  reconnect;
-const previews = new Map();
-const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
+  reconnect: number | undefined;
+const previews = new Map<string, Preview>();
+const svg = <K extends keyof SVGElementTagNameMap>(tag: K) =>
+  document.createElementNS('http://www.w3.org/2000/svg', tag);
 const group = svg('g');
 $('over').prepend(group);
 
@@ -20,7 +31,7 @@ export function positionInk() {
 }
 
 // Only stream new samples. Slow connections may skip previews, never saves.
-export function previewInk({ pts }, style) {
+export function previewInk({ pts }: { pts: number[] }, style: InkStyle) {
   if (socket?.readyState !== 1) return;
   const { key, width: w, argb } = style;
   while (style.sent < pts.length && socket.bufferedAmount <= 65536) {
@@ -29,49 +40,51 @@ export function previewInk({ pts }, style) {
     style.sent += p.length;
   }
 }
-export function cancelInk(key) {
+export function cancelInk(key: string) {
   if (socket?.readyState === 1) socket.send(JSON.stringify({ key, cancel: true }));
 }
 
-function remove(id) {
+function remove(id: string) {
   const item = previews.get(id);
   if (!item) return;
   clearTimeout(item.timer);
   item.line.remove();
   previews.delete(id);
 }
-function receive(data) {
+function receive(data: PeerMessage) {
   const { peer, key, layer = 'notes', p, w, c, cancel, left } = data;
   if (left) {
     for (const [id, item] of previews) if (item.peer === peer) remove(id);
     return gone(peer);
   }
-  if (data.view) return seen(data);
+  if (data.view) return seen(data as PeerView);
   const id = peer + ':' + key;
   if (cancel) return remove(id);
   if (!Array.isArray(p)) return;
   let item = previews.get(id);
   if (!item) {
-    if (previews.size >= 128) remove(previews.keys().next().value);
+    if (previews.size >= 128) remove(previews.keys().next().value!);
     const line = svg('polyline');
-    const r = c & 255,
-      g = (c >> 8) & 255,
-      b = (c >> 16) & 255;
-    const light = view.dark && c >>> 24 === 255 && 0.3 * r + 0.59 * g + 0.11 * b < 77;
+    // Ink messages carry a colour and width.
+    const argb = c!;
+    const r = argb & 255,
+      g = (argb >> 8) & 255,
+      b = (argb >> 16) & 255;
+    const light = view.dark && argb >>> 24 === 255 && 0.3 * r + 0.59 * g + 0.11 * b < 77;
     line.setAttribute('stroke', light ? '#e8ebed' : `rgb(${r},${g},${b})`);
-    line.setAttribute('opacity', (c >>> 24) / 255);
-    line.setAttribute('stroke-width', w);
+    line.setAttribute('opacity', String((argb >>> 24) / 255));
+    line.setAttribute('stroke-width', String(w));
     line.setAttribute('stroke-linecap', 'round');
     line.setAttribute('stroke-linejoin', 'round');
     line.setAttribute('fill', 'none');
     group.append(line);
     line.style.display = muted.has(layer) ? 'none' : '';
-    item = { peer, key, line, layer };
+    item = { peer, key: key!, line, layer };
     previews.set(id, item);
   }
   const points = item.line.points;
   for (let i = 0; i < p.length; i += 2) {
-    const point = $('over').createSVGPoint();
+    const point = $<SVGSVGElement>('over').createSVGPoint();
     point.x = p[i];
     point.y = p[i + 1];
     if (!points.length) points.appendItem(point); // A zero-length segment shows a single tap.
@@ -83,7 +96,7 @@ function receive(data) {
 }
 
 // Patch this tab in place. Reload only when the incoming state can't be reproduced here.
-function apply(state) {
+function apply(state: Edits & { rev: number; ink: NonNullable<Edits['ink']> }) {
   let done = false;
   try {
     done = reconcile(state);
@@ -99,7 +112,7 @@ function apply(state) {
 
 let wanted = 0,
   fetching = false,
-  timer;
+  timer: number | undefined;
 const busy = () => ptrs.size || view.drag || saves.busy;
 function refresh(rev = saves.revision) {
   wanted = Math.max(wanted, rev);
@@ -135,7 +148,8 @@ function connect() {
   const url = new URL('live', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('drawing', drawing);
-  const ws = (socket = new WebSocket(url));
+  const ws = new WebSocket(url);
+  socket = ws;
   ws.onopen = () => announce(true);
   ws.onmessage = event => {
     retry = 500;

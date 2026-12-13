@@ -1,25 +1,29 @@
-const $ = id => document.getElementById(id);
-const canvas = $('c'),
+import type { Box, Edits, Manifest, Matrix, Profile } from './types.js';
+
+// Elements the pages are built with. The caller names the element type it expects.
+const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
+const canvas = $<HTMLCanvasElement>('c'),
   statusEl = $('status');
-const fail = msg => {
+const fail = (msg: string) => {
   statusEl.hidden = false;
   statusEl.textContent = msg;
   return msg;
 };
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
-if (!gl)
+const context = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!context)
   throw new Error(
     fail(
       'This browser can’t show these notes because WebGL 2 is turned off or unavailable. Try a current version of Chrome, Safari or Firefox.',
     ),
   );
+const gl: WebGL2RenderingContext = context;
 
-let manifest,
-  buf,
-  edits,
-  profile = {};
+let manifest!: Manifest,
+  buf!: ArrayBuffer,
+  edits!: Edits,
+  profile: Profile = {};
 try {
   const [m, b, e, p] = await Promise.all([
     fetch('notes.json'),
@@ -34,27 +38,28 @@ try {
   buf = await b.arrayBuffer();
   edits = await e.json();
   // Optional, hand-written per note. See README: heading colours and section fixes.
-  if (p && p.ok) profile = await p.json().catch(() => ({}));
-} catch (e) {
+  if (p?.ok) profile = await p.json().catch(() => ({}));
+} catch {
   throw new Error(fail('The notes didn’t load. Check your connection and reload the page.'));
 }
 document.title = manifest.title;
 $('name').textContent = manifest.title;
 
 let toastTimer = 0;
-function toast(msg, ms = 2600) {
+function toast(msg: string, ms = 2600) {
   const t = $('toast');
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('on'), ms);
 }
-const ptrs = new Map();
+// Pointers down on the canvas, by pointer id.
+const ptrs = new Map<number, { x: number; y: number }>();
 
 const archived = location.pathname.startsWith('/archive/');
 if (archived) {
   $('pick').hidden = true;
-  $('home').href = '/archive/';
+  $<HTMLAnchorElement>('home').href = '/archive/';
   $('name').textContent += ' (archived)';
 }
 const view = {
@@ -67,10 +72,12 @@ const view = {
   inertia: 0,
   editing: false,
   tool: 'select',
-  selS: [],
-  selI: [],
-  selBox: null,
-  drag: null,
+  selS: [] as number[],
+  selI: [] as number[],
+  selBox: null as Box | null,
+  // The transform applied to the selection while it is dragged.
+  drag: null as { m: Matrix } | null,
+  boundsDirty: false,
   sectionsStale: false,
   currentSection: -1,
   miniDirty: true,

@@ -1,41 +1,45 @@
 // Debug only. Keep timings in this tab, never coordinates or note content.
 // A frame callback precedes presentation. It cannot measure pen-to-screen latency.
-export function inkMetrics(mode) {
+export function inkMetrics(mode: string) {
   const hud = document.body.appendChild(document.createElement('pre'));
   hud.id = 'inkHud';
-  const oldest = [],
-    latest = [],
-    preview = [],
-    frames = [],
-    lifts = [];
-  const rawDelay = [],
-    rawLead = [],
-    idle = [];
+  const oldest: number[] = [],
+    latest: number[] = [],
+    preview: number[] = [],
+    frames: number[] = [],
+    lifts: number[] = [];
+  const rawDelay: number[] = [],
+    rawLead: number[] = [],
+    idle: number[] = [];
   let reports = 0,
     events = 0,
     rawEvents = 0,
-    lastFrame,
-    raf,
-    refresh,
-    kind;
-  let moveTime, rawTime, baselineFrame, baselineId, idleTimer;
+    lastFrame: number | undefined,
+    raf: number | undefined,
+    refresh: number | undefined,
+    kind: string | undefined;
+  let moveTime: number | undefined,
+    rawTime: number | undefined,
+    baselineFrame: number | undefined,
+    baselineId: number | undefined,
+    idleTimer: number | undefined;
 
-  function sample(list, ms) {
+  function sample(list: number[], ms: number) {
     if (ms < 0 || !Number.isFinite(ms)) return;
     if (list.length === 512) list.shift();
     list.push(ms);
   }
-  function summary(list) {
+  function summary(list: number[]) {
     if (!list.length) return '–';
     const sorted = list.slice().sort((a, b) => a - b);
-    const at = p => sorted[Math.ceil(sorted.length * p) - 1].toFixed(1);
+    const at = (p: number) => sorted[Math.ceil(sorted.length * p) - 1].toFixed(1);
     return at(0.5) + '/' + at(0.95);
   }
   function show() {
     refresh = 0;
     hud.textContent = [
       `${kind} · ${events} moves · ${(reports / events || 0).toFixed(1)} reports/move`,
-      `ms (median/p95) · preview ${(document.getElementById('inkC').width / innerWidth).toFixed(2)}×`,
+      `ms (median/p95) · preview ${((document.getElementById('inkC') as HTMLCanvasElement).width / innerWidth).toFixed(2)}×`,
       `oldest ${summary(oldest)} · latest ${summary(latest)}`,
       `preview ${summary(preview)} · pen up ${summary(lifts)}`,
       `frame gap ${summary(frames)} · idle ${summary(idle)}`,
@@ -44,7 +48,7 @@ export function inkMetrics(mode) {
     ].join('\n');
   }
   // Sample a short baseline on the same board outside of strokes.
-  function baseline(now) {
+  function baseline(now: number) {
     if (baselineFrame !== undefined) sample(idle, now - baselineFrame);
     baselineFrame = now;
     if (idle.length < 60) baselineId = requestAnimationFrame(baseline);
@@ -58,33 +62,33 @@ export function inkMetrics(mode) {
       }, 750);
   }
   scheduleBaseline();
-  function frame(now) {
+  function frame(now: number) {
     if (lastFrame !== undefined) sample(frames, now - lastFrame);
     lastFrame = now;
     // Compare the newest available report on each stream at the same callback.
     // Include ties so occasional early raw events don't inflate the benefit.
-    if (rawTime !== undefined) sample(rawLead, Math.max(0, rawTime - moveTime));
+    if (rawTime !== undefined) sample(rawLead, Math.max(0, rawTime - moveTime!));
     raf = requestAnimationFrame(frame);
   }
   function cancel() {
-    cancelAnimationFrame(raf);
+    cancelAnimationFrame(raf!);
     raf = 0;
     lastFrame = rawTime = undefined;
     scheduleBaseline();
   }
   return {
     cancel,
-    raw(e) {
+    raw(e: { timeStamp: number }) {
       rawEvents++;
       rawTime = e.timeStamp;
       sample(rawDelay, performance.now() - rawTime);
     },
-    input(e, list, began) {
+    input(e: PointerEvent, list: PointerEvent[], began: number) {
       kind = e.pointerType;
-      moveTime = list.at(-1).timeStamp;
+      moveTime = list.at(-1)!.timeStamp;
       if (e.type === 'pointerdown') {
         clearTimeout(idleTimer);
-        cancelAnimationFrame(baselineId);
+        cancelAnimationFrame(baselineId!);
         baselineFrame = undefined;
       } else {
         reports += list.length;
@@ -96,7 +100,7 @@ export function inkMetrics(mode) {
       if (!raf) raf = requestAnimationFrame(frame);
       if (!refresh) refresh = setTimeout(show, 500);
     },
-    lift(began) {
+    lift(began: number) {
       sample(lifts, performance.now() - began);
       cancel();
       if (!refresh) refresh = setTimeout(show, 500);

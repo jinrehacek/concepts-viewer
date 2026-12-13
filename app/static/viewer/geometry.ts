@@ -24,14 +24,34 @@ import {
   CELL,
 } from './document.js';
 
+export interface Chunk {
+  start: number;
+  count: number;
+  lite: number;
+  liteCount: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  sel?: boolean;
+  layer?: string;
+  see?: number;
+}
+// A layer's ink: opaque chunks, and see-through chunks by colour.
+interface Pass {
+  chunks: Chunk[];
+  glass: Map<number, Chunk[]>;
+}
+
 // ---- Instances: each stroke becomes short capsules, in a detailed and a zoomed-out version.
 let cap = Math.max(1, nPts0) * 3 * STRIDE,
   data = new Float32Array(cap),
   ints = new Uint32Array(data.buffer),
   used = 0;
-const emit = (x0, y0, x1, y1, r, c, ord, meta) => {
+const emit = (x0: number, y0: number, x1: number, y1: number, r: number, c: number, ord: number, meta: number) => {
   if (used + STRIDE > cap) {
-    const d = new Float32Array((cap *= 2));
+    cap *= 2;
+    const d = new Float32Array(cap);
     d.set(data);
     data = d;
     ints = new Uint32Array(d.buffer);
@@ -46,18 +66,18 @@ const emit = (x0, y0, x1, y1, r, c, ord, meta) => {
   ints[used + 7] = meta;
   used += STRIDE;
 };
-const fx = [],
-  fy = [],
-  fw = [];
+const fx: number[] = [],
+  fy: number[] = [],
+  fw: number[] = [];
 // The app's own curve: quadratic pieces between point midpoints, with each point as the control.
 // The pressure width factor (fw) follows the same curve.
-const flatten = s => {
+const flatten = (s: number) => {
   const o = offsets[s],
     n = counts[s];
   fx.length = fy.length = fw.length = 0;
-  const X = i => P[2 * (o + i)],
-    Y = i => P[2 * (o + i) + 1],
-    F = i => Q[o + i] / 128;
+  const X = (i: number) => P[2 * (o + i)],
+    Y = (i: number) => P[2 * (o + i) + 1],
+    F = (i: number) => Q[o + i] / 128;
   if (straight[s] & STRAIGHT || n < 3) {
     for (let i = 0; i < n; i++) {
       fx.push(X(i));
@@ -89,8 +109,8 @@ const flatten = s => {
     }
   }
 };
-const metaOf = s => pal[s] | ((hidden.has(s) ? HIDDEN : 0) << 8);
-const emitDots = (s, r, c, ord, meta) => {
+const metaOf = (s: number) => pal[s] | ((hidden.has(s) ? HIDDEN : 0) << 8);
+const emitDots = (s: number, r: number, c: number, ord: number, meta: number) => {
   const gap = dashes[s];
   let next = 0;
   for (let i = 0; i + 1 < fx.length; i++) {
@@ -109,10 +129,11 @@ const emitDots = (s, r, c, ord, meta) => {
   }
   if (fx.length === 1) emit(fx[0], fy[0], fx[0], fy[0], r, c, ord, meta);
 };
-const rangeMain = [],
-  rangeLite = [],
-  chunkOf = [];
-const emitMain = s => {
+// Each stroke's [first slot, slot count] in the instance data.
+const rangeMain: [number, number][] = [],
+  rangeLite: [number, number][] = [],
+  chunkOf: number[] = [];
+const emitMain = (s: number) => {
   const r = widths[s] / 2,
     c = colors[s],
     ord = rank[s],
@@ -127,7 +148,7 @@ const emitMain = s => {
   rangeMain[s] = [start, used / STRIDE - start];
 };
 // Points closer than LOD_GAP land on the same pixel when zoomed out.
-const emitLite = s => {
+const emitLite = (s: number) => {
   const o = offsets[s],
     n = counts[s],
     r = widths[s] / 2,
@@ -157,8 +178,8 @@ const emitLite = s => {
   }
   rangeLite[s] = [start, used / STRIDE - start];
 };
-const boxes = [];
-const measureStroke = s => {
+const boxes: number[] = [];
+const measureStroke = (s: number) => {
   // Ink drawn here can be wider than PRESSURE_ROOM where the pen pressed hard.
   let room = PRESSURE_ROOM * 128;
   for (let i = offsets[s], e = i + counts[s]; i < e; i++) room = Math.max(room, Q[i]);
@@ -184,18 +205,18 @@ const prepStart = performance.now();
 for (let s = 0; s < strokeCount(); s++) measureStroke(s);
 
 // Opaque ink shares a pass. Each see-through or highlighter colour gets its own, so overlapping segments don't darken.
-const passes = new Map(),
-  allChunks = [];
-const placeChunk = (chunk, see, id) => {
+const passes = new Map<string, Pass>(),
+  allChunks: Chunk[] = [];
+const placeChunk = (chunk: Chunk, see: number, id: string) => {
   if (!passes.has(id)) passes.set(id, { chunks: [], glass: new Map() });
-  const { chunks, glass } = passes.get(id);
+  const { chunks, glass } = passes.get(id)!;
   chunk.sel = false;
   chunk.layer = id;
   chunk.see = see;
   allChunks.push(chunk);
   if (see) {
     if (!glass.has(see)) glass.set(see, []);
-    glass.get(see).push(chunk);
+    glass.get(see)!.push(chunk);
   } else chunks.push(chunk);
 };
 // Layer moves are infrequent. Repack once so one draw call never spans two layers.
@@ -203,12 +224,12 @@ export function buildChunks() {
   used = 0;
   allChunks.length = 0;
   passes.clear();
-  const groups = new Map();
+  const groups = new Map<string, { see: number; list: number[] }>();
   for (let s = 0; s < strokeCount(); s++) {
     const see = washOf(s),
       k = layer[s] + ':' + see + ':' + Math.floor(boxes[4 * s] / CELL) + ':' + Math.floor(boxes[4 * s + 1] / CELL);
     if (!groups.has(k)) groups.set(k, { see, list: [] });
-    groups.get(k).list.push(s);
+    groups.get(k)!.list.push(s);
   }
   for (const { see, list } of groups.values()) {
     const start = used / STRIDE,
@@ -239,7 +260,7 @@ const prepMs = Math.round(performance.now() - prepStart);
 
 // Draw a changed stroke again in the slots it already has, so it keeps its place in the paint order.
 // Returns how many slots it no longer needs, or -1 when it moved to another pass or needs more room.
-export function rewriteStroke(s) {
+export function rewriteStroke(s: number) {
   const c = allChunks[chunkOf[s]];
   if (!c || c.layer !== layer[s] || c.see !== washOf(s)) return -1;
   const [m0, mn] = rangeMain[s],
@@ -288,7 +309,7 @@ export {
 };
 
 // The arrays are scratch space shared by flatten and the renderer. Consume them immediately.
-export function curveOf(s) {
+export function curveOf(s: number): [number[], number[], number[]] {
   flatten(s);
   return [fx, fy, fw];
 }

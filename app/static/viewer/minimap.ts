@@ -11,7 +11,7 @@ let miniScale = 1,
 function drawMini() {
   if (view.boundsDirty) measureAll();
   view.miniDirty = false;
-  const c = $('miniC'),
+  const c = $<HTMLCanvasElement>('miniC'),
     [x0, y0, x1, y1] = bounds,
     s = miniW / (x1 - x0),
     h = Math.max(40, Math.min(190, (y1 - y0) * s)),
@@ -21,7 +21,7 @@ function drawMini() {
   c.height = h * ratio;
   c.style.width = miniW + 'px';
   c.style.height = h + 'px';
-  const ctx = c.getContext('2d');
+  const ctx = c.getContext('2d')!;
   ctx.scale(ratio, ratio);
   ctx.fillStyle = view.dark ? '#2a2d33' : '#dfe1e5';
   images.forEach((im, i) => {
@@ -67,7 +67,7 @@ function drawMiniView() {
   v.style.height = Math.max(3, Math.min(ch, b) - e) + 'px';
 }
 {
-  const jump = e => {
+  const jump = (e: PointerEvent) => {
     const r = $('miniC').getBoundingClientRect();
     stop();
     view.cx = bounds[0] + (e.clientX - r.left) / miniScale;

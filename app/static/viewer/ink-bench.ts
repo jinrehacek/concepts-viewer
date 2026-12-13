@@ -1,11 +1,11 @@
 // Device-side rendering probe. Separate overlays, no pointer dispatch, edits or saves.
 import { startStroke } from './ink.js';
 
-export async function runInkBench(ratio) {
+export async function runInkBench(ratio: number) {
   const layer = document.createElement('canvas'),
     hud = document.createElement('pre');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const line = document.createElementNS(svg.namespaceURI, 'line');
+  const line = document.createElementNS(svg.namespaceURI!, 'line') as SVGLineElement;
   for (const el of [layer, svg]) {
     el.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none';
   }
@@ -16,15 +16,15 @@ export async function runInkBench(ratio) {
   hud.id = 'inkHud';
   hud.style.zIndex = '5';
   document.body.append(layer, svg, hud);
-  const ctx = layer.getContext('2d'),
-    frame = () => new Promise(requestAnimationFrame);
+  const ctx = layer.getContext('2d')!,
+    frame = () => new Promise<number>(requestAnimationFrame);
   const controller = new AbortController();
   const cancel = () => controller.abort();
   for (const event of ['pointerdown', 'keydown', 'resize', 'visibilitychange', 'wheel']) {
     window.addEventListener(event, cancel, { capture: true, signal: controller.signal });
   }
   const modes = ['Idle', 'Tip only', 'Canvas only', 'Both', 'Both at 1×'];
-  const times = modes.map(() => []);
+  const times = modes.map((): number[] => []);
   const order = [0, 3, 1, 2, 4, 2, 4, 1, 3, 0];
   try {
     for (const [run, mode] of order.entries()) {
@@ -61,10 +61,10 @@ export async function runInkBench(ratio) {
             ctx.stroke();
           }
           if (j === 5 && (mode === 1 || mode >= 3)) {
-            line.setAttribute('x1', mx);
-            line.setAttribute('y1', my);
-            line.setAttribute('x2', x);
-            line.setAttribute('y2', y);
+            line.setAttribute('x1', String(mx));
+            line.setAttribute('y1', String(my));
+            line.setAttribute('x2', String(x));
+            line.setAttribute('y2', String(y));
           }
         }
         const now = await frame();

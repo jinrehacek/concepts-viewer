@@ -1,7 +1,20 @@
+interface SaveQueueOptions<T> {
+  revision: number;
+  snapshot: () => T;
+  // An empty body resets the note's edits.
+  send: (
+    body: T | Record<string, never>,
+    revision: number,
+    continuation: boolean,
+  ) => Promise<{ rev: number; merged: boolean }>;
+  reload: () => void;
+  report: (error: Error) => void;
+}
+
 // The transport resolves with {rev, merged}. Only one snapshot may be in flight.
-export function createSaveQueue({ revision, snapshot, send, reload, report }) {
-  let timer,
-    active,
+export function createSaveQueue<T>({ revision, snapshot, send, reload, report }: SaveQueueOptions<T>) {
+  let timer: ReturnType<typeof setTimeout> | undefined,
+    active: Promise<boolean> | null | undefined,
     pending = false,
     continuation = false,
     resetting = false;
@@ -20,7 +33,7 @@ export function createSaveQueue({ revision, snapshot, send, reload, report }) {
     } catch (error) {
       pending = true;
       resetting = false;
-      report(error);
+      report(error as Error);
       return false;
     } finally {
       clearTimeout(timer);
@@ -55,7 +68,7 @@ export function createSaveQueue({ revision, snapshot, send, reload, report }) {
     get merged() {
       return continuation;
     },
-    adopt(rev) {
+    adopt(rev: number) {
       if (active || pending || rev < revision) throw new Error('Stale edit snapshot');
       revision = rev;
       continuation = false;

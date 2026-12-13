@@ -31,8 +31,37 @@ import { startStroke, SETTINGS, tipPredictor } from './ink.js';
 import { previewInk, cancelInk } from './live.js';
 import { inkMetrics } from './ink-metrics.js';
 
+declare global {
+  interface HTMLElementEventMap {
+    pointerrawupdate: PointerEvent;
+  }
+}
+
+// A pen report: where and when.
+interface Report {
+  clientX: number;
+  clientY: number;
+  timeStamp: number;
+}
+// The stroke being drawn, and how to draw and send it.
+export interface InkStyle {
+  key: string;
+  sent: number;
+  group: string;
+  width: number;
+  color: string;
+  argb: number;
+  predict?: (e: Report) => Report;
+  raw?: Report | null;
+  actual?: Report;
+  timer?: number;
+  moveTime?: number;
+  x?: number;
+  y?: number;
+}
+
 // ---- Pointers
-let pinch = null,
+let pinch: { mx: number; my: number; d: number } | null = null,
   vx = 0,
   vy = 0,
   lastMove = 0,
@@ -40,8 +69,8 @@ let pinch = null,
   tapX = 0,
   tapY = 0,
   moved = 0;
-let gesture = null,
-  lasso = [],
+let gesture: string | null = null,
+  lasso: number[] = [],
   grabX = 0,
   grabY = 0,
   addMode = false;
@@ -57,22 +86,23 @@ const clearOverlay = () => {
 // modes keep their native-resolution baseline unless explicitly set to 1×.
 const options = new URLSearchParams(location.search);
 const inkMode = options.get('ink');
-const diagnostics = ['debug', 'raw', 'predict'].includes(inkMode);
+const diagnostics = ['debug', 'raw', 'predict'].includes(inkMode as string);
 const predict = !diagnostics || inkMode === 'predict';
-const metrics = diagnostics ? inkMetrics(inkMode === 'debug' ? 'normal' : inkMode) : null;
+const metrics = diagnostics ? inkMetrics(inkMode === 'debug' ? 'normal' : inkMode!) : null;
 const nativePreview = diagnostics && options.get('preview') !== '1';
-const inkC = $('inkC'),
-  inkCtx = inkC.getContext('2d');
+const inkC = $<HTMLCanvasElement>('inkC'),
+  inkCtx = inkC.getContext('2d')!;
 // Keep finished pen strokes on the overlay during a burst of writing. A camera
 // change or undo can redraw the board sooner, so retire the overlay on actual draw.
 const tip = document.createElementNS('http://www.w3.org/2000/svg', 'line');
 tip.setAttribute('stroke-linecap', 'round');
 $('over').append(tip);
-let stroke = null,
-  inkStyle = null,
+// Both are set for the whole of an ink gesture. The helpers below run only during one.
+let stroke: ReturnType<typeof startStroke> | null = null,
+  inkStyle: InkStyle | null = null,
   painted = 0,
   pendingInk = false,
-  redrawTimer;
+  redrawTimer: number | undefined;
 const wipeInk = () => {
   tip.removeAttribute('stroke');
   inkCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -82,7 +112,7 @@ const wipeInk = () => {
 function clearInk() {
   if (stroke) {
     metrics?.cancel();
-    cancelInk(inkStyle.key);
+    cancelInk(inkStyle!.key);
   }
   stroke = inkStyle = null;
   if (pendingInk) dirty();
@@ -104,12 +134,13 @@ function drawInk(done = false) {
     inkC.height = h;
     painted = 0;
   }
-  const { pts, q } = stroke;
-  const X = i => (pts[2 * i] - view.cx) * view.z + W / 2,
-    Y = i => (pts[2 * i + 1] - view.cy) * view.z + H / 2;
-  const width = (inkStyle.width * view.z) / 128;
+  const { pts, q } = stroke!;
+  const style = inkStyle!;
+  const X = (i: number) => (pts[2 * i] - view.cx) * view.z + W / 2,
+    Y = (i: number) => (pts[2 * i + 1] - view.cy) * view.z + H / 2;
+  const width = (style.width * view.z) / 128;
   inkCtx.setTransform(scale, 0, 0, scale, 0, 0);
-  inkCtx.strokeStyle = inkCtx.fillStyle = inkStyle.color;
+  inkCtx.strokeStyle = inkCtx.fillStyle = style.color;
   inkCtx.lineCap = 'round';
   if (!painted) {
     inkCtx.beginPath();
@@ -133,8 +164,8 @@ function drawInk(done = false) {
   if (i) {
     const x = (X(i - 1) + X(i)) / 2,
       y = (Y(i - 1) + Y(i)) / 2;
-    const tx = (inkStyle.x - view.cx) * view.z + W / 2,
-      ty = (inkStyle.y - view.cy) * view.z + H / 2;
+    const tx = (style.x! - view.cx) * view.z + W / 2,
+      ty = (style.y! - view.cy) * view.z + H / 2;
     if (done) {
       inkCtx.beginPath();
       inkCtx.lineWidth = width * q[i];
@@ -145,16 +176,16 @@ function drawInk(done = false) {
       showTip(x, y, tx, ty, width * q[i]);
     }
   }
-  if (!done && inkStyle.raw) drawRawTip(inkStyle.raw);
+  if (!done && style.raw) drawRawTip(style.raw);
 }
-function showTip(x, y, tx, ty, width) {
-  tip.setAttribute('stroke', inkStyle.color);
-  tip.setAttribute('stroke-width', width);
+function showTip(x: number, y: number, tx: number, ty: number, width: number) {
+  tip.setAttribute('stroke', inkStyle!.color);
+  tip.setAttribute('stroke-width', String(width));
   tip.setAttribute('opacity', inkC.style.opacity);
-  tip.setAttribute('x1', x);
-  tip.setAttribute('y1', y);
-  tip.setAttribute('x2', tx);
-  tip.setAttribute('y2', ty);
+  tip.setAttribute('x1', String(x));
+  tip.setAttribute('y1', String(y));
+  tip.setAttribute('x2', String(tx));
+  tip.setAttribute('y2', String(ty));
 }
 // Raw reports can arrive before pointermove. Only pointermove feeds the saved stroke.
 canvas.addEventListener(
@@ -162,76 +193,80 @@ canvas.addEventListener(
   event => {
     if (!stroke || gesture !== 'ink' || event.pointerId !== penId || event.pointerType !== 'pen') return;
     const e = event.getCoalescedEvents?.().at(-1) || event;
+    const style = inkStyle!;
     metrics?.raw(e);
-    if (inkMode === 'debug' || e.timeStamp < inkStyle.moveTime) return;
+    if (inkMode === 'debug' || e.timeStamp < style.moveTime!) return;
     // A board redraw can arrive between raw input and the matching move.
-    if (inkStyle.predict) predictTip(e);
-    else inkStyle.raw = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
-    drawRawTip(inkStyle.raw);
+    if (style.predict) predictTip(e);
+    else style.raw = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
+    drawRawTip(style.raw!);
   },
   { passive: true },
 );
-function predictTip(e) {
-  const style = inkStyle;
-  style.raw = style.predict(e);
+function predictTip(e: Report) {
+  const style = inkStyle!;
+  style.raw = style.predict!(e);
   if (style.raw.timeStamp !== e.timeStamp) return;
   style.actual = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
   // Return to the last contact point when the pen pauses.
   if (!style.timer)
     style.timer = setTimeout(function settle() {
       if (style !== inkStyle) return;
-      const wait = 28 - (performance.now() - style.actual.timeStamp);
+      const wait = 28 - (performance.now() - style.actual!.timeStamp);
       if (wait > 0) {
         style.timer = setTimeout(settle, wait);
         return;
       }
       style.timer = 0;
       style.raw = style.actual;
-      drawRawTip(style.actual);
+      drawRawTip(style.actual!);
     }, 28);
 }
-function drawRawTip(e) {
-  if (stroke.q.length === 1) {
+function drawRawTip(e: Report) {
+  const { pts, q } = stroke!;
+  if (q.length === 1) {
     showTip(
-      (stroke.pts[0] - view.cx) * view.z + W / 2,
-      (stroke.pts[1] - view.cy) * view.z + H / 2,
+      (pts[0] - view.cx) * view.z + W / 2,
+      (pts[1] - view.cy) * view.z + H / 2,
       e.clientX,
       e.clientY,
-      (inkStyle.width * view.z * stroke.q[0]) / 128,
+      (inkStyle!.width * view.z * q[0]) / 128,
     );
   } else {
-    tip.setAttribute('x2', e.clientX);
-    tip.setAttribute('y2', e.clientY);
+    tip.setAttribute('x2', String(e.clientX));
+    tip.setAttribute('y2', String(e.clientY));
   }
 }
-function addSamples(e) {
+function addSamples(e: PointerEvent) {
   const began = metrics && performance.now();
   const reports = e.getCoalescedEvents?.();
   const list = reports?.length ? reports : [e];
-  inkStyle.moveTime = list.at(-1).timeStamp;
-  if (inkStyle.raw && inkStyle.moveTime >= inkStyle.raw.timeStamp) inkStyle.raw = null;
+  const style = inkStyle!,
+    ink = stroke!;
+  style.moveTime = list.at(-1)!.timeStamp;
+  if (style.raw && style.moveTime! >= style.raw.timeStamp) style.raw = null;
   for (const c of list) {
     const [x, y] = toWorld(c.clientX, c.clientY);
-    inkStyle.x = x;
-    inkStyle.y = y;
-    if (inkStyle.predict) {
-      if (e.type === 'pointerdown') inkStyle.predict(c);
+    style.x = x;
+    style.y = y;
+    if (style.predict) {
+      if (e.type === 'pointerdown') style.predict(c);
       else predictTip(c);
     }
-    stroke.add(x, y, c.pointerType === 'pen' ? c.pressure : 0.5);
+    ink.add(x, y, c.pointerType === 'pen' ? c.pressure : 0.5);
   }
   drawInk();
-  previewInk(stroke, inkStyle);
-  metrics?.input(e, list, began);
+  previewInk(ink, style);
+  metrics?.input(e, list, began!);
 }
-const insideSelection = (sx, sy) => {
+const insideSelection = (sx: number, sy: number) => {
   if (!view.selBox) return false;
   const [x, y] = toWorld(sx, sy),
     m = 8 / view.z;
   return x > view.selBox[0] - m && x < view.selBox[2] + m && y > view.selBox[1] - m && y < view.selBox[3] + m;
 };
 const commitDrag = () => {
-  const m = view.drag.m,
+  const m = view.drag!.m,
     list = view.selS.slice(),
     imgs = view.selI.slice();
   view.drag = null;
@@ -242,15 +277,16 @@ const commitDrag = () => {
   measureSelection();
   dirty();
 };
-let penId = null,
-  rub = null;
-function eraseAt(e) {
+let penId: number | null = null,
+  rub: { path: number[][]; screen: number[]; radius: number; whole: boolean } | null = null;
+function eraseAt(e: PointerEvent) {
+  const rubbing = rub!;
   const reports = e.getCoalescedEvents?.();
   for (const c of reports?.length ? reports : [e]) {
-    rub.path.push(toWorld(c.clientX, c.clientY));
-    rub.screen.push(c.clientX, c.clientY);
+    rubbing.path.push(toWorld(c.clientX, c.clientY));
+    rubbing.screen.push(c.clientX, c.clientY);
   }
-  $('rubPath').setAttribute('points', rub.screen.join(' '));
+  $('rubPath').setAttribute('points', rubbing.screen.join(' '));
 }
 function cancelRub() {
   rub = null;
@@ -301,7 +337,7 @@ canvas.addEventListener('pointerdown', e => {
     const hardware = view.tool !== 'eraser',
       diameter = hardware ? 10 : inkWidth('eraser');
     rub = { path: [], screen: [], radius: diameter / (2 * view.z), whole: hardware || wholeStroke() };
-    $('rubPath').setAttribute('stroke-width', diameter);
+    $('rubPath').setAttribute('stroke-width', String(diameter));
     eraseAt(e);
     return;
   }
@@ -321,7 +357,7 @@ canvas.addEventListener('pointerdown', e => {
       g = (c >> 8) & 255,
       b = (c >> 16) & 255;
     // Dark paper shows black ink as light grey and lightens colours a little, as the renderer does.
-    const lift = v => Math.round(v + (255 - v) * 0.18),
+    const lift = (v: number) => Math.round(v + (255 - v) * 0.18),
       dark = view.dark && view.tool !== 'marker';
     const color = !dark
       ? `rgb(${r},${g},${b})`
@@ -330,7 +366,7 @@ canvas.addEventListener('pointerdown', e => {
         : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
     inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
     if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
-    inkC.style.opacity = view.tool === 'marker' ? 0.35 : 1;
+    inkC.style.opacity = view.tool === 'marker' ? '0.35' : '1';
     addSamples(e);
     return;
   }
@@ -372,7 +408,7 @@ canvas.addEventListener('pointermove', e => {
   }
   if (gesture === 'move') {
     const [x, y] = toWorld(e.clientX, e.clientY);
-    view.drag.m = [1, 0, 0, 1, x - grabX, y - grabY];
+    view.drag!.m = [1, 0, 0, 1, x - grabX, y - grabY];
     $('box').classList.toggle('busy', moved > 2);
     dirty();
     return;
@@ -399,7 +435,7 @@ canvas.addEventListener('pointermove', e => {
     pinch = { mx, my, d };
   }
 });
-const release = e => {
+const release = (e: PointerEvent) => {
   if (!ptrs.delete(e.pointerId)) return;
   if (e.pointerId === penId) penId = null;
   pinch = null;
@@ -410,13 +446,13 @@ const release = e => {
   if (g === 'erase') {
     if (e.type === 'pointerup') {
       eraseAt(e);
-      erasePath(rub.path, rub.radius, rub.whole);
+      erasePath(rub!.path, rub!.radius, rub!.whole);
     }
     cancelRub();
     return;
   }
   if (g === 'lasso') {
-    const poly = [];
+    const poly: number[] = [];
     for (let i = 0; i < lasso.length; i += 2) poly.push(...toWorld(lasso[i], lasso[i + 1]));
     const enough = lasso.length >= 8;
     clearOverlay();
@@ -434,7 +470,7 @@ const release = e => {
     const began = metrics && performance.now();
     drawInk(true);
     tip.removeAttribute('stroke');
-    const { pts, q } = stroke.finish(),
+    const { pts, q } = stroke!.finish(),
       { width, argb, key, group } = inkStyle;
     stroke = inkStyle = null;
     const s = appendStroke(pts, width, argb, 0, 0, q, { key, group });
@@ -448,7 +484,7 @@ const release = e => {
     pendingInk = true;
     if (argb >>> 24 < 255) dirty();
     else redrawTimer = setTimeout(dirty, 250);
-    metrics?.lift(began);
+    metrics?.lift(began!);
     return;
   }
   if (g === 'move') return commitDrag();
@@ -465,7 +501,7 @@ const release = e => {
     }
   } else if (!calm && !view.editing && now - lastMove < 60 && Math.hypot(vx, vy) > 0.15) {
     let t = now;
-    const glide = at => {
+    const glide = (at: number) => {
       const dt = at - t;
       t = at;
       const f = Math.exp(-dt / 240);
@@ -484,18 +520,17 @@ canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('lostpointercapture', release);
 
 // Resize and rotate handles
-const handleDrag = (el, kind) => {
-  let anchor, start, angle0;
+const handleDrag = (el: HTMLElement, kind: string) => {
+  let anchor: number[] | null | undefined, start: number, angle0: number;
   el.addEventListener('pointerdown', e => {
+    // The handles show only around a selection.
+    const box = view.selBox!;
     e.stopPropagation();
     try {
       el.setPointerCapture(e.pointerId);
     } catch {}
     const [x, y] = toWorld(e.clientX, e.clientY);
-    anchor =
-      kind === 'scale'
-        ? [view.selBox[0], view.selBox[1]]
-        : [(view.selBox[0] + view.selBox[2]) / 2, (view.selBox[1] + view.selBox[3]) / 2];
+    anchor = kind === 'scale' ? [box[0], box[1]] : [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
     start = Math.max(1e-3, Math.hypot(x - anchor[0], y - anchor[1]));
     angle0 = Math.atan2(y - anchor[1], x - anchor[0]);
     view.drag = { m: identity.slice() };
@@ -532,7 +567,7 @@ const handleDrag = (el, kind) => {
 handleDrag($('hScale'), 'scale');
 handleDrag($('hTurn'), 'turn');
 
-const zoomBtn = f => flyTo(zoomTarget(W / 2, H / 2, f), 240);
+const zoomBtn = (f: number) => flyTo(zoomTarget(W / 2, H / 2, f), 240);
 const showAll = () => flyTo(fitView(), 420);
 $('in').onclick = () => zoomBtn(1.6);
 $('out').onclick = () => zoomBtn(1 / 1.6);
@@ -546,7 +581,7 @@ addEventListener('keyup', e => {
   }
 });
 addEventListener('keydown', e => {
-  if ($('keys').open) return;
+  if ($<HTMLDialogElement>('keys').open) return;
   const k = e.key,
     mod = e.ctrlKey || e.metaKey;
   if (mod && k.toLowerCase() === 'z' && view.editing) {
@@ -558,7 +593,7 @@ addEventListener('keydown', e => {
     return duplicateSelection();
   }
   if (mod || e.altKey) return;
-  if (e.target.tagName === 'INPUT' && k.startsWith('Arrow')) return;
+  if ((e.target as HTMLElement).tagName === 'INPUT' && k.startsWith('Arrow')) return;
   const step = 120 / view.z,
     lower = k.toLowerCase();
   if (k === ' ') {
@@ -569,7 +604,7 @@ addEventListener('keydown', e => {
   else if (k === '0') showAll();
   else if (k === '[') goSection(view.currentSection - 1);
   else if (k === ']') goSection(view.currentSection + 1);
-  else if (k === '?') $('keys').showModal();
+  else if (k === '?') $<HTMLDialogElement>('keys').showModal();
   else if (lower === 's') togglePanel('sections');
   else if (lower === 'c') togglePanel('focus');
   else if (lower === 't') togglePanel('time');
@@ -595,8 +630,8 @@ addEventListener('keydown', e => {
     else leaveToList();
   } else if (k.startsWith('Arrow')) {
     stop();
-    const dx = (k === 'ArrowRight') - (k === 'ArrowLeft'),
-      dy = (k === 'ArrowDown') - (k === 'ArrowUp');
+    const dx = Number(k === 'ArrowRight') - Number(k === 'ArrowLeft'),
+      dy = Number(k === 'ArrowDown') - Number(k === 'ArrowUp');
     if (view.editing && view.selBox) {
       const m = [1, 0, 0, 1, (dx * 8) / view.z, (dy * 8) / view.z],
         list = view.selS.slice(),

@@ -3,19 +3,19 @@ import { MAX_PAL, STRIDE } from './document.js';
 import { used, data } from './geometry.js';
 
 // ---- GL
-const shader = (type, src) => {
-  const s = gl.createShader(type);
+const shader = (type: number, src: string) => {
+  const s = gl.createShader(type)!;
   gl.shaderSource(s, src);
   gl.compileShader(s);
   return s;
 };
-const program = (vs, fs) => {
-  const p = gl.createProgram();
+const program = (vs: string, fs: string) => {
+  const p = gl.createProgram()!;
   gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));
   gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS))
-    throw new Error(gl.getProgramInfoLog(p) + gl.getShaderInfoLog(gl.getAttachedShaders(p)[0]));
+    throw new Error(gl.getProgramInfoLog(p)! + gl.getShaderInfoLog(gl.getAttachedShaders(p)![0]));
   return p;
 };
 const inkProg = program(
@@ -95,8 +95,8 @@ precision highp float;
 uniform sampler2D uT; out vec4 o;
 void main() { o = texelFetch(uT, ivec2(gl_FragCoord.xy), 0); }`,
 );
-const U = {},
-  names = {
+const U: Record<string, Record<string, WebGLUniformLocation | null>> = {},
+  names: Record<string, [WebGLProgram, string]> = {
     i: [inkProg, 'uC uV uB uPaper uZ uTime uS uDark uWash uA uVis'],
     m: [imgProg, 'uQ uC uV uZ uUV uDark uAlpha'],
   };
@@ -123,7 +123,7 @@ for (const i of [1, 2, 3, 4, 5]) {
   gl.enableVertexAttribArray(i);
   gl.vertexAttribDivisor(i, 1);
 }
-const bindChunk = start => {
+const bindChunk = (start: number) => {
   const b = start * STRIDE * 4,
     stride = STRIDE * 4;
   gl.vertexAttribPointer(1, 4, gl.FLOAT, false, stride, b);
@@ -132,7 +132,7 @@ const bindChunk = start => {
   gl.vertexAttribPointer(4, 1, gl.FLOAT, false, stride, b + 24);
   gl.vertexAttribPointer(5, 2, gl.UNSIGNED_BYTE, false, stride, b + 28);
 };
-const uploadSpan = (lo, hi) => {
+const uploadSpan = (lo: number, hi: number) => {
   if (used > glCap) {
     glCap = used * 2;
     return allocate();

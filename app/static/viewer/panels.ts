@@ -4,9 +4,11 @@ import { detectSections } from './sections.js';
 import { offsets, counts, P, colors, widths, paletteNames, paletteTotal, paletteSwatch } from './document.js';
 import { sideOpen, W, clampZ, flyTo, H, vis, dirty } from './camera.js';
 import { images } from './images.js';
+import type { Section } from './sections.js';
 
-const panels = { sections: 'bSections', focus: 'bFocus', time: 'bTime', menu: 'bMore' };
-const closePanels = except => {
+// Each panel and the button that opens it.
+const panels: Record<string, string> = { sections: 'bSections', focus: 'bFocus', time: 'bTime', menu: 'bMore' };
+const closePanels = (except?: string) => {
   for (const [p, b] of Object.entries(panels))
     if (p !== except) {
       if (p === 'time' && !$('time').hidden) leaveTime();
@@ -14,8 +16,8 @@ const closePanels = except => {
       $(b).classList.remove('on');
     }
 };
-const togglePanel = id => {
-  const open = $(id).hidden;
+const togglePanel = (id: string) => {
+  const open = $(id).hidden as boolean;
   closePanels(id);
   $(id).hidden = !open;
   $(panels[id]).classList.toggle('on', open);
@@ -26,26 +28,26 @@ const togglePanel = id => {
   } else if (id === 'time') leaveTime();
 };
 for (const [p, b] of Object.entries(panels)) $(b).onclick = () => togglePanel(p);
-document.querySelectorAll('[data-close]').forEach(el => {
-  el.onclick = () => togglePanel(el.closest('.panel').id);
+document.querySelectorAll<HTMLElement>('[data-close]').forEach(el => {
+  el.onclick = () => togglePanel(el.closest('.panel')!.id);
 });
 
 let sections = detectSections();
-const inkFor = c => {
+const inkFor = (c: number) => {
   const r = c & 255,
     g = (c >> 8) & 255,
     b = (c >> 16) & 255;
   return view.dark && r < 90 && g < 90 && b < 90 ? '#e8e9eb' : `rgb(${r},${g},${b})`;
 };
-const strokePath = (ctx, s, sx, ox, oy) => {
+const strokePath = (ctx: CanvasRenderingContext2D, s: number, sx: number, ox: number, oy: number) => {
   const o = offsets[s],
     n = counts[s];
   ctx.moveTo((P[2 * o] - ox) * sx, (P[2 * o + 1] - oy) * sx);
   for (let i = 1; i < n; i++) ctx.lineTo((P[2 * (o + i)] - ox) * sx, (P[2 * (o + i) + 1] - oy) * sx);
 };
-const snippet = (h, maxW, maxH) => {
+const snippet = (h: Section, maxW: number, maxH: number) => {
   const c = document.createElement('canvas'),
-    ctx = c.getContext('2d'),
+    ctx = c.getContext('2d')!,
     w = h.x1 - h.x0 + 4,
     ht = h.y1 - h.y0 + 4,
     sx = Math.min(maxW / w, maxH / ht),
@@ -89,7 +91,7 @@ function renderSections() {
     }),
   );
 }
-function goSection(i) {
+function goSection(i: number) {
   if (view.sectionsStale) {
     sections = detectSections();
     view.sectionsStale = false;
@@ -112,11 +114,10 @@ $('nextS').onclick = () => goSection(view.currentSection + 1);
 
 // ---- Focus: show and hide by colour
 const DIM = 0.1;
-const focusState = i => (vis[i] > 0.5 ? 'on' : 'off');
 function renderFocus() {
   const rows = paletteNames.map((name, i) => ({ name, i, n: paletteTotal[i] })).sort((a, b) => b.n - a.n);
   const list = $('focusList'),
-    make = (label, swatch, n, off, toggle, only) => {
+    make = (label: string, swatch: string, n: number, off: boolean, toggle: () => void, only: () => void) => {
       const row = document.createElement('div'),
         main = document.createElement('button'),
         chip = document.createElement('span'),

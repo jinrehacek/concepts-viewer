@@ -46,7 +46,7 @@ test('only an idle queue can adopt a remote revision and end a merge continuatio
     snapshot: () => ({}),
     reload() {},
     report: assert.fail,
-    async send(body, rev, continuation) {
+    async send(_body, rev, continuation) {
       calls.push([rev, continuation]);
       return { rev: rev + 1, merged: true };
     },

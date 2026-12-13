@@ -1,18 +1,32 @@
 // Intersect a stroke segment with a round eraser swept from a to b.
 // In the eraser's coordinate system this is a rectangle and two circular caps.
-function cut(x, y, dx, dy, a, b, radius) {
+type Point = number[];
+interface Piece {
+  p: number[];
+  q: number[];
+}
+
+function cut(
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  a: Point,
+  b: Point,
+  radius: number,
+): [number, number] | null {
   const ux = b[0] - a[0],
     uy = b[1] - a[1],
     length = Math.hypot(ux, uy);
   let start = 1,
     end = 0;
-  function include(lo, hi) {
+  function include(lo: number, hi: number) {
     if (lo < hi) {
       start = Math.min(start, Math.max(0, lo));
       end = Math.max(end, Math.min(1, hi));
     }
   }
-  function cap([cx, cy]) {
+  function cap([cx, cy]: Point) {
     const px = cx - x,
       py = cy - y,
       square = dx * dx + dy * dy;
@@ -31,7 +45,7 @@ function cut(x, y, dx, dy, a, b, radius) {
       py = y - a[1];
     let lo = 0,
       hi = 1;
-    function slab(p, d, min, max) {
+    function slab(p: number, d: number, min: number, max: number) {
       if (!d) {
         if (p < min || p > max) hi = -1;
         return;
@@ -50,10 +64,18 @@ function cut(x, y, dx, dy, a, b, radius) {
 
 // Cut the renderer's flattened curve once per gesture. A null result leaves the
 // original untouched. New endpoints interpolate pressure along the same segment.
-export function splitCurve(xs, ys, factors, width, path, radius, whole = false) {
-  let part,
+export function splitCurve(
+  xs: number[],
+  ys: number[],
+  factors: number[],
+  width: number,
+  path: Point[],
+  radius: number,
+  whole = false,
+): Piece[] | null {
+  let part: Piece | null | undefined,
     hit = false;
-  const pieces = [];
+  const pieces: Piece[] = [];
   for (let i = 0; i < Math.max(1, xs.length - 1); i++) {
     const j = Math.min(i + 1, xs.length - 1);
     const x = xs[i],
@@ -61,7 +83,7 @@ export function splitCurve(xs, ys, factors, width, path, radius, whole = false) 
       dx = xs[j] - x,
       dy = ys[j] - y;
     const reach = radius + (width * (factors[i] + factors[j])) / 4;
-    const cuts = [];
+    const cuts: [number, number][] = [];
     for (let k = path.length === 1 ? 0 : 1; k < path.length; k++) {
       const a = path[k - 1] || path[k],
         b = path[k];
@@ -78,11 +100,11 @@ export function splitCurve(xs, ys, factors, width, path, radius, whole = false) 
       hit = true;
       cuts.push(interval);
     }
-    function point(t) {
-      part.p.push(x + t * dx, y + t * dy);
-      part.q.push(Math.round(128 * (factors[i] + t * (factors[j] - factors[i]))));
+    function point(t: number) {
+      part!.p.push(x + t * dx, y + t * dy);
+      part!.q.push(Math.round(128 * (factors[i] + t * (factors[j] - factors[i]))));
     }
-    function keep(from, to) {
+    function keep(from: number, to: number) {
       if (from >= to) return;
       if (!part) {
         part = { p: [], q: [] };

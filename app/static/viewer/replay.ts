@@ -12,7 +12,8 @@ let cursor = 0,
   playClock = 0,
   playRaf = 0;
 const inTime = () => !$('time').hidden;
-const stampOf = r => {
+const scrub = $<HTMLInputElement>('scrub');
+const stampOf = (r: number) => {
   const s = byTime[Math.min(byTime.length - 1, Math.max(0, r))];
   return s === undefined
     ? ''
@@ -26,13 +27,13 @@ const stampOf = r => {
 };
 const showCursor = () => {
   view.uTime = cursor;
-  $('scrub').value = Math.round(cursor);
+  scrub.value = String(Math.round(cursor));
   $('when').textContent = stampOf(Math.round(cursor));
   dirty();
 };
 function drawTicks() {
-  const c = $('ticks'),
-    ctx = c.getContext('2d'),
+  const c = $<HTMLCanvasElement>('ticks'),
+    ctx = c.getContext('2d')!,
     w = c.clientWidth,
     ratio = Math.min(devicePixelRatio || 1, 2);
   c.width = w * ratio;
@@ -45,7 +46,7 @@ function drawTicks() {
 }
 function enterTime() {
   if (view.editing) $('done').click();
-  $('scrub').max = byTime.length;
+  scrub.max = String(byTime.length);
   cursor = byTime.length;
   showCursor();
   drawTicks();
@@ -56,7 +57,7 @@ function leaveTime() {
   view.uTime = 1e9;
   dirty();
 }
-const playIcon = on => {
+const playIcon = (on: boolean) => {
   $('play').innerHTML = on
     ? '<svg class="i" viewBox="0 0 20 20"><path d="M7 4v12M13 4v12"/></svg>'
     : '<svg class="i" viewBox="0 0 20 20"><path d="M6 4v12l10-6z"/></svg>';
@@ -76,7 +77,7 @@ function play() {
     const s = byTime[Math.round(cursor)];
     flyTo({ z: 0.75, cx: (boxes[4 * s] + boxes[4 * s + 2]) / 2, cy: (boxes[4 * s + 1] + boxes[4 * s + 3]) / 2 }, 500);
   }
-  const step = now => {
+  const step = (now: number) => {
     const dt = Math.min(100, now - playClock);
     playClock = now;
     cursor = Math.min(byTime.length, cursor + (BASE_RATE * speed * dt) / 1000);
@@ -100,15 +101,15 @@ function play() {
   playRaf = requestAnimationFrame(step);
 }
 $('play').onclick = () => (playing ? pause() : play());
-$('scrub').oninput = e => {
+scrub.oninput = () => {
   pause();
-  cursor = +e.target.value;
+  cursor = +scrub.value;
   showCursor();
 };
-document.querySelectorAll('[data-speed]').forEach(b => {
+document.querySelectorAll<HTMLElement>('[data-speed]').forEach(b => {
   b.onclick = () => {
-    speed = +b.dataset.speed;
-    document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
+    speed = +b.dataset.speed!;
+    for (const x of document.querySelectorAll('[data-speed]')) x.classList.toggle('on', x === b);
   };
 });
 $('follow').onclick = () => {

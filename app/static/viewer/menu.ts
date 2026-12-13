@@ -4,7 +4,7 @@ import { dirty, draw, toWorld, sideOpen, clampZ, flyTo } from './camera.js';
 import { saves } from './persistence.js';
 
 // ---- Dark paper
-const setDark = on => {
+const setDark = (on: boolean) => {
   view.dark = on;
   document.documentElement.classList.toggle('dark', on);
   try {
@@ -39,14 +39,14 @@ $('mFull').onclick = () => {
 };
 $('mKeys').onclick = () => {
   togglePanel('menu');
-  $('keys').showModal();
+  $<HTMLDialogElement>('keys').showModal();
 };
 $('mPic').onclick = () => {
   togglePanel('menu');
   draw();
   canvas.toBlob(blob => {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(blob!);
     a.download = `${manifest.title}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -87,7 +87,9 @@ function queueHash() {
       });
       if (best !== view.currentSection) {
         view.currentSection = best;
-        document.querySelectorAll('#sectionList .row').forEach((r, k) => r.classList.toggle('here', k === best));
+        document.querySelectorAll('#sectionList .row').forEach((r, k) => {
+          r.classList.toggle('here', k === best);
+        });
       }
     }
   }, 300);

@@ -28,13 +28,13 @@ const SETTINGS = { streamline: 0.3, thinning: 0.12 };
 
 // Append once per report. The preview and the saved stroke share these arrays.
 function startStroke({ streamline, thinning } = SETTINGS) {
-  const pts = [],
-    q = [];
+  const pts: number[] = [],
+    q: number[] = [];
   const t = 0.15 + (1 - streamline) * 0.85;
-  let lastX,
-    lastY,
+  let lastX: number | undefined,
+    lastY: number | undefined,
     pressure = 0.5;
-  function add(x, y, p) {
+  function add(x: number, y: number, p: number) {
     if (x === lastX && y === lastY) return;
     lastX = x;
     lastY = y;
@@ -50,8 +50,8 @@ function startStroke({ streamline, thinning } = SETTINGS) {
   function finish() {
     // End at contact, without appending a tapered tail.
     if (pts.length) {
-      pts[pts.length - 2] = lastX;
-      pts[pts.length - 1] = lastY;
+      pts[pts.length - 2] = lastX!;
+      pts[pts.length - 1] = lastY!;
     }
     return { pts, q };
   }
@@ -61,12 +61,21 @@ function startStroke({ streamline, thinning } = SETTINGS) {
 export { startStroke, SETTINGS };
 
 // Temporary screen-space tip only. Both event streams can carry the same report.
+interface Report {
+  clientX: number;
+  clientY: number;
+  timeStamp: number;
+}
+
 export function tipPredictor() {
-  let prev, last, tip;
-  return ({ clientX: x, clientY: y, timeStamp: t }) => {
+  let prev: { x: number; y: number; t: number } | undefined,
+    last: { x: number; y: number; t: number } | undefined,
+    tip!: Report;
+  return ({ clientX: x, clientY: y, timeStamp: t }: Report) => {
     if (last && t <= last.t) return tip;
     tip = { clientX: x, clientY: y, timeStamp: t };
-    if (prev && t - last.t <= 16 && last.t - prev.t <= 16) {
+    // A previous report means there is a last one, so checking last only narrows the type.
+    if (prev && last && t - last.t <= 16 && last.t - prev.t <= 16) {
       const dx = x - last.x,
         dy = y - last.y,
         ax = last.x - prev.x,

@@ -1,9 +1,9 @@
-const status = document.getElementById('msg');
-const list = document.getElementById('list');
+const status = document.getElementById('msg')!;
+const list = document.getElementById('list')!;
 try {
   const response = await fetch('/api/archive');
   if (!response.ok) throw new Error();
-  const notes = await response.json();
+  const notes: { id: string; title: string; uploaded: number }[] = await response.json();
   status.textContent = notes.length ? '' : 'No drawings have been replaced yet.';
   for (const note of notes) {
     const row = document.createElement('li');
