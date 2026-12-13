@@ -10,6 +10,7 @@ import { goSection, togglePanel, panels, closePanels } from './panels.js';
 import { setDark, fullScreen, leaveToList } from './menu.js';
 import { toggleMini } from './minimap.js';
 import { startStroke, SETTINGS, tipPredictor } from './ink.js';
+import { previewInk, cancelInk } from './live.js';
 import { inkMetrics } from './ink-metrics.js';
 
 // ---- Pointers
@@ -41,7 +42,7 @@ const wipeInk = () => {
   painted = 0;
 };
 function clearInk() {
-  if (stroke) metrics?.cancel();
+  if (stroke) { metrics?.cancel(); cancelInk(inkStyle.key); }
   stroke = inkStyle = null;
   if (pendingInk) dirty();
   else wipeInk();
@@ -148,6 +149,7 @@ function addSamples(e) {
     stroke.add(x, y, c.pointerType === 'pen' ? c.pressure : .5);
   }
   drawInk();
+  previewInk(stroke, inkStyle);
   metrics?.input(e, list, began);
 }
 const insideSelection = (sx, sy) => {
@@ -209,7 +211,7 @@ canvas.addEventListener('pointerdown', e => {
     // Dark paper shows black ink as light grey and lightens colours a little, as the renderer does.
     const lift = v => Math.round(v + (255 - v) * .18), dark = view.dark && view.tool !== 'marker';
     const color = !dark ? `rgb(${r},${g},${b})` : (.3 * r + .59 * g + .11 * b) / 255 < .3 ? 'rgb(232,235,237)' : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
-    inkStyle = { width: inkWidth(view.tool), group: active, color, argb: c };
+    inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
     if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
     inkC.style.opacity = view.tool === 'marker' ? .35 : 1;
     addSamples(e); return;
@@ -273,10 +275,10 @@ const release = e => {
     const began = metrics && performance.now();
     drawInk(true);
     tip.removeAttribute('stroke');
-    const { pts, q } = stroke.finish(), { width, argb, group } = inkStyle;
+    const { pts, q } = stroke.finish(), { width, argb, key, group } = inkStyle;
     stroke = inkStyle = null;
-    const s = appendStroke(pts, width, argb, 0, 0, q, group);
-    record({ do: () => setHidden([s], [], false), undo: () => setHidden([s], [], true) });
+    const s = appendStroke(pts, width, argb, 0, 0, q, { key, group });
+    record({ do: () => setHidden([s], [], false), undo: () => { cancelInk(key); setHidden([s], [], true); } });
     pendingInk = true;
     if (argb >>> 24 < 255) dirty();
     else redrawTimer = setTimeout(dirty, 250);

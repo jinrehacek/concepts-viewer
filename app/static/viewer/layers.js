@@ -6,6 +6,7 @@ export const imported = manifest.layers || [{ id: 'source', name: 'Imported', vi
 export const names = new Map(imported.map(({ id, name }) => [id, name]));
 names.set('notes', 'Annotations');
 for (const [id, name] of Object.entries(edits.layers || {})) names.set(id, name);
+for (const { layer } of edits.ink || []) if (layer && !names.has(layer)) names.set(layer, layer.slice(0, 64));
 export const opacity = new Map(imported.map(item => [item.id, item.opacity ?? 1]));
 const key = 'layers:' + manifest.id + ':' + (manifest.generation || manifest.fingerprint);
 let prefs;

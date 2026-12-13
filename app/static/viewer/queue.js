@@ -38,5 +38,15 @@ export function createSaveQueue({ revision, snapshot, send, reload, report }) {
     resetting = pending = true;
     return flush();
   }
-  return { schedule, flush, reset };
+  return {
+    schedule, flush, reset,
+    get busy() { return !!active || pending; },
+    get revision() { return revision; },
+    get merged() { return continuation; },
+    adopt(rev) {
+      if (active || pending || rev < revision) throw new Error('Stale edit snapshot');
+      revision = rev;
+      continuation = false;
+    },
+  };
 }

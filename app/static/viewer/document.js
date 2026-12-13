@@ -55,6 +55,11 @@ const addPoints = (pts, scale) => {
 const STRAIGHT = 1, WASH = 2;
 const washOf = s => straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0;
 const inkIds = [];
+// A stable tie breaker for strokes with the same timestamp, including split ink.
+const replayOrder = times.map((_, s) => s);
+// Concurrent writers can choose the same order. Only pieces of the same stroke share a rank.
+const replaySource = [];
+let nextOrder = N0;
 const originalLayer = Array(N0).fill('source');
 for (const { id, start, count } of imported) {
   if (count) originalLayer.fill(id, start, start + count);
@@ -67,19 +72,28 @@ for (const [key, id] of Object.entries(edits.assignments || {})) {
 }
 const removed = new Set(edits.hidden || []);
 const hidden = { has: s => removed.has(s) || muted.has(layer[s]) };
-const addRecord = (pts, width, color, flags, dash, t, scale, id = crypto.randomUUID(), group = active) => {
+const addRecord = (pts, width, color, flags, dash, t, scale, id = crypto.randomUUID(), group = active, order = nextOrder, source) => {
+  replaySource[strokeCount()] = order < N0 ? undefined : source || id;
+  replayOrder.push(order);
+  nextOrder = Math.max(nextOrder, order + 1);
   layer.push(names.has(group) ? group : 'notes');
   inkIds[strokeCount()] = id;
   offsets.push(addPoints(pts, scale)); counts.push(pts.length / 2); widths.push(width); colors.push(color); straight.push(+flags); dashes.push(dash); times.push(t);
   return strokeCount() - 1;
 };
 // q is the width factor per point (128 = the stroke's width). Ink saved before pens had pressure has none.
-for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, i.q || null, i.id, i.layer || 'notes');
+for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, i.q || null, i.id, i.layer || 'notes', i.replayOrder, i.replaySource);
 
 // ---- Ranks and colours
 const lastWrite = () => times.reduce((a, b) => Math.max(a, b), 0);
-const byTime = times.map((_, s) => s).sort((a, b) => times[a] - times[b] || a - b);
-const rank = []; byTime.forEach((s, r) => { rank[s] = r; });
+const byTime = [], rank = [];
+const sorted = times.map((_, s) => s).sort((a, b) => times[a] - times[b] || replayOrder[a] - replayOrder[b]
+  || (replaySource[a] || '').localeCompare(replaySource[b] || ''));
+for (const s of sorted) {
+  const prior = byTime.at(-1);
+  if (prior === undefined || times[prior] !== times[s] || replayOrder[prior] !== replayOrder[s] || replaySource[prior] !== replaySource[s]) byTime.push(s);
+  rank[s] = byTime.length - 1;
+}
 // Colours with the same name share one entry, so black and almost-black are one ink.
 // Highlights stay apart from pen ink of the same colour.
 const colorName = key => {
@@ -106,4 +120,4 @@ const paletteSwatch = i => {
 };
 const pal = colors.map((_, s) => { const p = paletteOf(s); paletteTotal[p]++; return p; });
 
-export { originalLayer, overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };
+export { replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };

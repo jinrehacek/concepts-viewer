@@ -249,6 +249,34 @@ def imported_layers(page, note):
     assert page.is_visible('[aria-label="Show Writing"]')
 
 
+def replay_cut(page, note, api):
+    meta = api.get(note + 'notes.json').json()
+    ink = [dict(id=str(n), p=[0, y, 100, y], w=2, c=0xff000000, t=t)
+           for n, (y, t) in enumerate([(-40, 10), (-50, 10), (-60, 20)])]
+    result = api.put('/api/notes/' + meta['id'] + '/edits', data={'ink': ink}, headers={
+        'X-Concepts-Action': '1', 'X-Edits-Rev': '0',
+        'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])})
+    assert result.ok
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.evaluate('window.__viewer.jump(80, -40, 4)')
+    page.click('#pick')
+    page.click('[data-tool=eraser]')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.mouse.click(640, 360)
+    saved = api.get(note + 'edits.json').json()['ink']
+    assert len(saved) == 4 and [i['t'] for i in saved[-2:]] == [10, 10]
+    for reload in (False, True):
+        if reload:
+            page.reload()
+            page.wait_for_selector('#c.ready')
+        ranks = page.evaluate("""async () => {
+          const d = await import('/static/viewer/document.js');
+          return d.rank.filter((_, s) => !d.hidden.has(s));
+        }""")
+        assert ranks == [0, 2, 3, 1, 1], ranks
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -274,16 +302,36 @@ def exercise(browser, url):
             page.click('#' + panel)
         page.click('#pick')
         page.click('[data-tool=pen]')
-    for i, page in enumerate(pages):
-        with page.expect_response(lambda r: r.request.method == 'PUT') as response:
-            if i == 0:
-                pen(page, [(350 + 10 * k, 240 + 8 * k, .1 + .05 * k) for k in range(18)])
-            else:
-                page.mouse.move(350, 240 + 60 * i)
-                page.mouse.down()
-                page.mouse.move(520, 380, steps=8)
-                page.mouse.up()
-        assert response.value.ok, response.value.text()
+    a, b = pages
+    for page in pages:
+        page.evaluate("window.originalViewer = window.__viewer")
+    # Keep B's pen down across A's save. A sees ink before B sends any PUT.
+    b.mouse.move(350, 300)
+    b.mouse.down()
+    b.mouse.move(520, 380, steps=8)
+    a.wait_for_function("() => document.querySelector('#over g polyline')?.points.length > 3")
+    assert a.locator('#over g polyline').is_visible()
+    assert a.evaluate('__viewer.state().ink') == 0
+    assert api.get(note + 'edits.json').json() == {}
+    with a.expect_response(lambda r: r.request.method == 'PUT') as response:
+        pen(a, [(350 + 10 * k, 240 + 8 * k, .1 + .05 * k) for k in range(18)])
+    assert response.value.ok
+    b.wait_for_function("() => document.querySelector('#over g polyline')?.points.length > 3")
+    assert b.evaluate('__viewer.state().ink') == 0
+    with b.expect_response(lambda r: r.request.method == 'PUT') as response:
+        b.mouse.up()
+    assert response.value.json()['merged']
+    for page in pages:
+        page.wait_for_function("() => window.__viewer?.state().ink === 2 && !document.querySelector('#over g polyline')")
+        assert page.evaluate('window.originalViewer === window.__viewer')
+    # Receiving a peer's stroke must leave local undo targeting our own stroke.
+    with a.expect_response(lambda r: r.request.method == 'PUT'):
+        a.keyboard.press('Control+z')
+    b.wait_for_function("() => window.__viewer?.state().ink === 1")
+    assert 'q' not in api.get(note + 'edits.json').json()['ink'][0]
+    with a.expect_response(lambda r: r.request.method == 'PUT'):
+        a.keyboard.press('Control+Shift+z')
+    b.wait_for_function("() => window.__viewer?.state().ink === 2")
     ink = api.get(note + 'edits.json').json()['ink']
     assert len(ink) == 2
     # Only the pen varies in width. Constant widths need no pressure array.
@@ -292,6 +340,25 @@ def exercise(browser, url):
     pages[0].reload()
     pages[0].wait_for_selector('#c.ready')
     assert pages[0].evaluate('window.__viewer.state().ink') == 2
+    # Restore a suspended viewer after a newer client saved an unfamiliar field.
+    a.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}))")
+    state = api.get(note + 'edits.json').json()
+    meta = api.get(note + 'notes.json').json()
+    extra = dict(id='extra', p=[1, 2, 3, 4], w=1, c=0xff000000, layer='pencil', custom={'n': 7})
+    state['ink'].append(extra)
+    response = api.put('/api/notes/' + meta['id'] + '/edits', data=state, headers={
+        'X-Concepts-Action': '1', 'X-Edits-Rev': str(state['rev']),
+        'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])})
+    assert response.ok
+    a.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    a.wait_for_function("() => window.__viewer?.state().ink === 3")
+    a.keyboard.press('e')
+    a.keyboard.press('p')
+    with a.expect_response(lambda r: r.request.method == 'PUT'):
+        a.mouse.click(350, 240)
+    saved = api.get(note + 'edits.json').json()['ink']
+    item = next(i for i in saved if i['id'] == 'extra')
+    assert item['layer'] == 'pencil' and item['custom'] == {'n': 7}
     assert upload(20) == note
     assert api.get(note + 'edits.json').json() == {}
     page = pages[0]
@@ -301,7 +368,7 @@ def exercise(browser, url):
     page.click('[href="/archive/"]')
     page.click('#list a')
     page.wait_for_selector('#c.ready')
-    assert page.evaluate('window.__viewer.state().ink') == 2
+    assert page.evaluate('window.__viewer.state().ink') == 4
     page.keyboard.press('e')
     assert not page.is_visible('#pick') and not page.is_visible('#edit')
     tablet = browser.new_page(base_url=url, viewport=dict(width=1316, height=682), device_scale_factor=1.75)
@@ -314,6 +381,7 @@ def exercise(browser, url):
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
     assert response.status == 201
     imported_layers(page, response.json()['url'])
+    replay_cut(page, upload(11), api)
     assert not errors, errors
     print('Browser passed: two editors, replacement, archive, tablet input and eraser undo.')
 

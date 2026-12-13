@@ -9,9 +9,10 @@ import { images, failedImages, loadImage } from './images.js';
 import { sections } from './panels.js';
 import { snapshot, REJOIN } from './persistence.js';
 import { cursor } from './replay.js';
-import { setEditing } from './editing.js';
+import { startLive, positionInk } from './live.js';
+import { setEditing, setTool } from './editing.js';
 
-onDraw(() => { boardDrawn(); drawMiniView(); queueHash(); });
+onDraw(() => { boardDrawn(); positionInk(); drawMiniView(); queueHash(); });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('Graphics were reset. Reloading…'); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 
@@ -30,10 +31,11 @@ window.__viewer = { instanceCount: () => used / STRIDE, prepMs, images: images.l
   stats: { glassPasses: () => [...passes.values()].reduce((n, pass) => n + pass.glass.size, 0), uTime: () => view.uTime, cursor: () => cursor }, jump: (x, y, zz) => { stop(); view.cx = x; view.cy = y; view.z = zz; draw(); } };
 let rejoin = null;
 try { rejoin = JSON.parse(sessionStorage.getItem(REJOIN)); sessionStorage.removeItem(REJOIN); } catch {}
-if (rejoin && rejoin.id === manifest.id && rejoin.editing) setEditing(true);
+if (rejoin && rejoin.id === manifest.id && rejoin.editing) { setEditing(true); setTool(rejoin.tool || 'select'); }
+startLive();
 for (const im of images) { await loadImage(im); dirty(); }
 const { skipped, pdfMissing = 0, hiddenLayers } = manifest.stats, missing = skipped + pdfMissing + failedImages;
-if (rejoin && rejoin.id === manifest.id) toast('Someone else edited this note at the same time. Both sets of changes are saved.', 6000);
+if (rejoin && rejoin.id === manifest.id) toast('Updated to show another editor’s changes.', 6000);
 else if (missing) toast(`${missing} item${missing > 1 ? 's' : ''} from this file can’t be shown yet`);
 else if (hiddenLayers && !manifest.layers) toast(`${hiddenLayers} hidden layer${hiddenLayers > 1 ? 's' : ''} left out`);
 

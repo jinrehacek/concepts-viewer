@@ -7,7 +7,7 @@ KEEP_REVISIONS = 50  # past edit states kept per note, in history/, to merge sav
 
 
 def clean_edits(edits):
-    """Keep only the shapes the viewer writes, as plain numbers."""
+    """Normalize known fields and retain stroke metadata from newer viewers."""
     def matrix(v):
         if len(v) not in (2, 6):
             raise ValueError
@@ -41,11 +41,13 @@ def valid_id(key):
 
 
 def clean_ink(i):
-    out = dict(id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
-    if 'layer' in i:
-        if not valid_id(i['layer']):
-            raise ValueError
-        out['layer'] = i['layer']
+    out = dict(i, id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
+    if 'layer' in i and not valid_id(i['layer']):
+        raise ValueError
+    if 'replaySource' in i and not valid_id(i['replaySource']):
+        raise ValueError
+    if 'replayOrder' in i and (type(i['replayOrder']) is not int or not 0 <= i['replayOrder'] < 2**53):
+        raise ValueError
     if 'q' in i:  # width factor per point from pen pressure, 128 = the stroke's width
         q = [int(v) for v in i['q']]
         if len(q) * 2 != len(out['p']) or any(not 0 <= v <= 255 for v in q):

@@ -4,7 +4,7 @@ import { splitCurve } from './erase.js';
 import { $, view, toast, archived, canvas } from './boot.js';
 import { save, saves } from './persistence.js';
 import { buildChunks, curveOf, rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk } from './geometry.js';
-import { originalLayer, overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
+import { times, replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
 import { uploadSpan } from './renderer.js';
 import { removedImages, images, hiddenImages, moveQuad, imageBox } from './images.js';
 import { dirty, vis, stop } from './camera.js';
@@ -147,9 +147,16 @@ const paint = (strokes, values) => {
   view.miniDirty = true; dirty();
 };
 // New strokes go at the end of the instance data, as a chunk of their own.
-const appendStroke = (pts, width, color, flags, dash, scale, group = active) => {
-  const s = addRecord(pts, width, color, flags, dash, Math.max(lastWrite(), 0), scale, undefined, group);
-  rank[s] = byTime.length; byTime.push(s);
+const appendStroke = (pts, width, color, flags, dash, scale, { group = active, key, time = lastWrite(), order, original } = {}) => {
+  const s = addRecord(pts, width, color, flags, dash, time, scale, key, group, order);
+  if (original === undefined) {
+    rank[s] = byTime.length; byTime.push(s);
+  } else {
+    // All fragments appear together at the original stroke's replay position.
+    rank[s] = rank[original];
+    replayOrder[s] = replayOrder[original];
+    replaySource[s] = replaySource[original];
+  }
   const p = paletteOf(s); pal[s] = p; paletteTotal[p]++;
   measureStroke(s);
   const start = used / STRIDE, id = allChunks.length;
@@ -209,7 +216,7 @@ const duplicateSelection = () => {
   for (const s of view.selS) {
     const o = offsets[s], pts = Array.from(P.subarray(2 * o, 2 * (o + counts[s])));
     for (let i = 0; i < pts.length; i += 2) { pts[i] += gap; pts[i + 1] += gap; }
-    made.push(appendStroke(pts, widths[s], colors[s], straight[s], dashes[s], Q.slice(o, o + counts[s]), layer[s]));
+    made.push(appendStroke(pts, widths[s], colors[s], straight[s], dashes[s], Q.slice(o, o + counts[s]), { group: layer[s] }));
   }
   const cmd = { do: () => setHidden(made, [], false), undo: () => setHidden(made, [], true) };
   record(cmd);
@@ -251,7 +258,7 @@ export function erasePath(path, radius, whole) {
     }
     originals.push(s);
     // The points already follow the rendered curve. Smoothing again would move the cut ends.
-    for (const { p, q } of pieces) made.push(appendStroke(p, widths[s], colors[s], straight[s] | STRAIGHT, 0, q, layer[s]));
+    for (const { p, q } of pieces) made.push(appendStroke(p, widths[s], colors[s], straight[s] | STRAIGHT, 0, q, { group: layer[s], time: times[s], original: s }));
   }
   if (!originals.length) return;
   const swap = (off, on) => { setHidden(off, [], true); setHidden(on, [], false); };
