@@ -11,10 +11,15 @@ const stored = (store, key, make) => {
   try { const v = store.getItem(key); if (v) return v; const made = make(); store.setItem(key, made); return made; } catch { return make(); }
 };
 // Session storage keeps the id across reloads of this tab. A duplicated tab copies it, and the server asks for a new one.
+// The secret lives only in this page, so a reconnect can take the id back but a duplicated tab can't.
 let me = stored(sessionStorage, 'viewer-id', () => crypto.randomUUID());
-export function renewViewer() {
+const secret = crypto.randomUUID();
+// Views sent before the first reply arrive each get one. Renew once.
+export function renewViewer(taken) {
+  if (taken !== me) return false;
   me = crypto.randomUUID();
   try { sessionStorage.setItem('viewer-id', me); } catch {}
+  return true;
 }
 let myName = stored(localStorage, 'viewer-name', () => '') || [device, browser].filter(Boolean).join(' · ');
 
@@ -23,7 +28,7 @@ let leader = null, leaderName = '', goal = null, expected = null, raf = 0, last 
 
 export function viewMessage() {
   const r = v => Math.round(v * 10) / 10;
-  return { view: [r(view.cx), r(view.cy), r(W / view.z), r(H / view.z)], viewer: me, name: myName.slice(0, 40), follow: leader };
+  return { view: [r(view.cx), r(view.cy), r(W / view.z), r(H / view.z)], viewer: me, name: myName.slice(0, 40), follow: leader, secret };
 }
 export function seen(data) {
   const before = peers.get(data.peer);
