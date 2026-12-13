@@ -30,6 +30,9 @@ def publish(room, message, sender=None):
             outbox = rooms.get(room, {}).get(peer)
             if peer is sender or outbox is None:
                 continue
+            # A view is replaced by the next one. Drop it rather than crowd out ink or disconnect a slow reader.
+            if 'view' in message and outbox.qsize() > outbox.maxsize // 2:
+                continue
             try:
                 outbox.put_nowait(data)
             except queue.Full:

@@ -174,11 +174,15 @@ const emitChunk = s => {
 };
 // Another editor changed these strokes. Keep their indices, so undo still finds them, and draw them afresh.
 // The old capsules stay hidden in their chunks until the next repack.
+let retired = 0;
 export function redrawStrokes(list) {
   for (const s of list) { paletteTotal[pal[s]]--; pal[s] = paletteOf(s); paletteTotal[pal[s]]++; }
-  if (list.length > 64) {
+  for (const s of list) retired += rangeMain[s][1] + rangeLite[s][1];
+  // Repack once hidden leftovers make up a quarter of the instances, so draw calls don't grow all lesson.
+  if (list.length > 64 || retired * 4 > used / STRIDE) {
     buildChunks();
     uploadSpan(0, used / STRIDE);
+    retired = 0;
   } else if (list.length) {
     let lo = Infinity, hi = 0;
     for (const s of list) { const [a, b] = flag(s, HIDDEN); lo = Math.min(lo, a); hi = Math.max(hi, b); }

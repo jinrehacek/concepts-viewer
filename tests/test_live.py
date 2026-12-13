@@ -1,4 +1,5 @@
 import json
+import queue
 import tempfile
 import threading
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from websockets.exceptions import InvalidStatus, ConnectionClosedError
 from websockets.sync.client import connect
 
+import live
 import server
 
 
@@ -66,6 +68,16 @@ class LiveTest(unittest.TestCase):
         with self.assertRaises(ConnectionClosedError):
             a.recv(2)
         self.assertTrue(json.loads(b.recv(2))['left'])
+
+    def test_views_never_disconnect(self):
+        room, outbox = ('note', 'v1'), queue.Queue(maxsize=64)
+        reader = type('Socket', (), {'socket': None})()
+        with patch.dict(live.rooms, {room: {reader: outbox}}), patch.dict(live.views, {room: {reader: {}}}):
+            for n in range(200):
+                live.publish(room, dict(peer='p', view=[n, 0, 1, 1], viewer='v'))
+            live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
+        self.assertEqual(outbox.qsize(), 34)  # 33 views, then the ink
+        self.assertIn('key', json.loads(list(outbox.queue)[-1]))
 
     def test_origin_and_generation(self):
         with self.assertRaises(InvalidStatus) as rejected:

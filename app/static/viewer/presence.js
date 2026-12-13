@@ -22,6 +22,7 @@ export function viewMessage() {
   return { view: [r(view.cx), r(view.cy), r(W / view.z), r(H / view.z)], viewer: me, name: myName.slice(0, 40), follow: leader };
 }
 export function seen(data) {
+  const before = peers.get(data.peer);
   peers.set(data.peer, data);
   if (data.viewer === leader) {
     clearTimeout(lostTimer);
@@ -29,7 +30,8 @@ export function seen(data) {
     if (data.follow === me) unfollow(`${data.name} is following you, so you stopped following them.`);
     else lead(data.view);
   }
-  render();
+  // Views arrive many times a second. The list only shows names and who follows whom.
+  if (!before || before.name !== data.name || before.follow !== data.follow) render();
 }
 export function gone(peer) {
   const left = peers.get(peer);
