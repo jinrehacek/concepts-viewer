@@ -1,3 +1,4 @@
+import { active, names, muted } from './layers.js';
 import { buf, edits } from './boot.js';
 
 // ---- Stroke store. Everything is indexed by stroke number; new ink is appended after the file's strokes.
@@ -29,6 +30,12 @@ const movePoints = (s, m) => {
     P[2 * i] = m[0] * x + m[2] * y + m[4]; P[2 * i + 1] = m[1] * x + m[3] * y + m[5];
   }
 };
+// Imported width overrides are stored before the item's accumulated transform.
+const overrides = new Map();
+for (const [key, width] of Object.entries(edits.widths || {})) {
+  const s = +key;
+  if (s >= 0 && s < N0) { overrides.set(s, width); widths[s] = width; }
+}
 for (const [k, v] of Object.entries(edits.strokes || {})) {
   const s = +k, m = asMatrix(v);
   if (s >= N0) continue;
@@ -48,13 +55,22 @@ const addPoints = (pts, scale) => {
 const STRAIGHT = 1, WASH = 2;
 const washOf = s => straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0;
 const inkIds = [];
-const addRecord = (pts, width, color, flags, dash, t, scale, id = crypto.randomUUID()) => {
+const layer = Array(N0).fill('source');
+const assignments = new Map();
+for (const [key, id] of Object.entries(edits.assignments || {})) {
+  const s = +key;
+  if (s >= 0 && s < N0 && names.has(id)) { assignments.set(s, id); layer[s] = id; }
+}
+const removed = new Set(edits.hidden || []);
+const hidden = { has: s => removed.has(s) || muted.has(layer[s]) };
+const addRecord = (pts, width, color, flags, dash, t, scale, id = crypto.randomUUID(), group = active) => {
+  layer.push(names.has(group) ? group : 'notes');
   inkIds[strokeCount()] = id;
   offsets.push(addPoints(pts, scale)); counts.push(pts.length / 2); widths.push(width); colors.push(color); straight.push(+flags); dashes.push(dash); times.push(t);
   return strokeCount() - 1;
 };
 // q is the width factor per point (128 = the stroke's width). Ink saved before pens had pressure has none.
-for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, i.q || null, i.id);
+for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, i.q || null, i.id, i.layer || 'notes');
 
 // ---- Ranks and colours
 const lastWrite = () => times.reduce((a, b) => Math.max(a, b), 0);
@@ -85,6 +101,5 @@ const paletteSwatch = i => {
   return best;
 };
 const pal = colors.map((_, s) => { const p = paletteOf(s); paletteTotal[p]++; return p; });
-const hidden = new Set(edits.hidden || []);
 
-export { nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };
+export { overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };

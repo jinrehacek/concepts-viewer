@@ -178,3 +178,22 @@ class Notes(unittest.TestCase):
                 storage.install(IDENT, built)
             with self.assertRaises(edits.Conflict):
                 future.result()
+
+    def test_merge_layer_names_and_ink(self):
+        a, b = ink('a'), ink('b')
+        for state, key in [(a, 'first'), (b, 'second')]:
+            state['layers'] = {key: key.title()}
+            state['ink'][0]['layer'] = key
+            self.save(edits.clean_edits(state), 0)
+        stored = edits.read_edits(self.target)
+        self.assertEqual(stored['layers'], {'first': 'First', 'second': 'Second'})
+        self.assertEqual([i['layer'] for i in stored['ink']], ['first', 'second'])
+        self.save(ink('a', 'b'), stored['rev'])
+        self.assertEqual(edits.read_edits(self.target)['ink'], stored['ink'])
+        rev, _ = self.save(ink(), stored['rev'] + 1)
+        self.assertEqual(edits.read_edits(self.target)['layers'], stored['layers'])
+        self.save(edits.clean_edits({}), rev)
+        self.assertFalse(edits.read_edits(self.target)['layers'])
+        for bad in ({'bad key': 'ok'}, {'a': ''}, {'b': 'x' * 65}):
+            with self.assertRaises(ValueError):
+                edits.clean_edits({'layers': bad})

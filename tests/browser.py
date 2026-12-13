@@ -147,6 +147,80 @@ def pressure_curve(page, note, api, mode=None):
     return ink[0]['p'], ink[0]['q'], ink[0]['w']
 
 
+def writing_tools(page, note, api):
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.evaluate('window.__viewer.jump(55, -70, 4)')
+    page.click('#pick')
+    page.click('[data-tool=select]')
+    page.mouse.click(640, 360)
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.locator('#size').fill('4.6')
+    page.click('#layersButton')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('[aria-label="Move to Annotations"]')
+    state = api.get(note + 'edits.json').json()
+    assert state['widths'] == {'0': 4.6} and state['assignments'] == {'0': 'notes'}, state
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.mouse.click(640, 360)
+    assert page.inner_text('#sizeValue') == '4.6 mm'
+    page.click('#layersButton')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('[aria-label="Move to Imported"]')
+    page.click('[data-tool=eraser]')
+    # The fixture has a single imported line through the centre of the viewport.
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.mouse.click(640, 360)
+    state = api.get(note + 'edits.json').json()
+    assert state['hidden'] == [0] and len(state['ink']) == 2, state
+    assert all(i['layer'] == 'source' and i['q'] and i['s'] for i in state['ink'])
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    assert not api.get(note + 'edits.json').json()['ink']
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#redo')
+    assert api.get(note + 'edits.json').json()['ink'] == state['ink']
+    page.click('#layersButton')
+    page.click('[aria-label="Lock Imported"]')
+    page.once('dialog', lambda d: d.accept('Practice'))
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#addLayer')
+    page.click('[aria-label="Use Practice"]')
+    page.click('[data-tool=pen]')
+    assert page.inner_text('#sizeValue') == '5.2 mm'
+    page.locator('#size').fill('3.7')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        pen(page, [(350, 200, .2), (550, 200, .9)])
+    state = api.get(note + 'edits.json').json()
+    stroke = state['ink'][-1]
+    assert stroke['w'] == 3.7 and state['layers'][stroke['layer']] == 'Practice'
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('#layersButton')
+    page.click('[aria-label="Hide Practice"]')
+    assert page.is_visible('[aria-label="Unlock Imported"]')
+    page.click('#layersButton')
+    page.click('[data-tool=eraser]')
+    page.click('#whole')
+    # The first pass crosses hidden ink and a locked imported fragment.
+    def sweep():
+        page.mouse.move(500, 140)
+        page.mouse.down()
+        page.mouse.move(500, 580)
+        page.mouse.up()
+    sweep()
+    assert page.evaluate('window.__viewer.state().ink') == 3
+    page.click('#layersButton')
+    page.click('[aria-label="Show Practice"]')
+    page.click('#layersButton')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        sweep()
+    assert api.get(note + 'edits.json').json()['ink'] == state['ink'][:2]
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -208,6 +282,7 @@ def exercise(browser, url):
     tablet.close()
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
+    writing_tools(page, upload(10), api)
     assert not errors, errors
     print('Browser passed: two editors, replacement, archive, tablet input and eraser undo.')
 

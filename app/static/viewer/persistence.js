@@ -1,6 +1,7 @@
+import { names } from './layers.js';
 import { manifest, view, edits, toast, archived } from './boot.js';
-import { N0, strokeCount, hidden, offsets, inkIds, P, Q, counts, widths, colors, straight, STRAIGHT, WASH, times, cum, recolored } from './document.js';
-import { hiddenImages } from './images.js';
+import { assignments, overrides, N0, strokeCount, removed, layer, offsets, inkIds, P, Q, counts, widths, colors, straight, STRAIGHT, WASH, times, cum, recolored } from './document.js';
+import { removedImages } from './images.js';
 import { createSaveQueue } from './queue.js';
 
 const REJOIN = 'concepts-rejoin';
@@ -14,13 +15,15 @@ const snapshot = () => {
   const pack = map => Object.fromEntries([...map].filter(([, m]) => !isIdentity(m)).map(([k, m]) => [k, packMatrix(m)]));
   const ink = [];
   for (let s = N0; s < strokeCount(); s++) {
-    if (hidden.has(s)) continue;
+    if (removed.has(s)) continue;
     const o = offsets[s], q = Array.from(Q.subarray(o, o + counts[s]));
     const stroke = { id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] };
     if (q.some(v => v !== 128)) stroke.q = q;
+    if (layer[s] !== 'notes') stroke.layer = layer[s];
     ink.push(stroke);
   }
-  return { strokes: pack(cum.strokes), images: pack(cum.images), hidden: [...hidden].filter(s => s < N0), hiddenImages: [...hiddenImages],
+  return { layers: Object.fromEntries(names), assignments: Object.fromEntries(assignments), widths: Object.fromEntries(overrides),
+    strokes: pack(cum.strokes), images: pack(cum.images), hidden: [...removed].filter(s => s < N0), hiddenImages: [...removedImages],
     colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])), ink };
 };
 

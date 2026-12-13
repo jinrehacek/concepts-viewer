@@ -98,3 +98,9 @@ const placeChunk = (chunk, see) => {
 const prepMs = Math.round(performance.now() - prepStart);
 
 export { used, data, boxes, glass, chunks, rangeMain, rangeLite, ints, allChunks, chunkOf, measureStroke, emitMain, emitLite, placeChunk, prepMs };
+
+// The arrays are scratch space shared by flatten and the renderer. Consume them immediately.
+export function curveOf(s) {
+  flatten(s);
+  return [fx, fy, fw];
+}
