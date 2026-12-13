@@ -9,7 +9,7 @@ revision=$(git rev-parse main)
 release=$(ssh server 'mkdir -p ~/Serving/releases && mktemp -d ~/Serving/releases/viewer.XXXXXXXX')
 [[ "$release" =~ ^/home/jindris/Serving/releases/viewer\.[a-zA-Z0-9]+$ ]]
 # shellcheck disable=SC2029  # Expand the validated release path here.
-git archive "$revision" app Dockerfile pyproject.toml uv.lock compose.yaml .dockerignore |
+git archive "$revision" app Dockerfile pyproject.toml uv.lock package.json package-lock.json tsconfig.json compose.yaml .dockerignore |
     ssh server "tar -xf - -C '$release'"
 ssh server bash -se -- "$release" "$revision" <<'REMOTE'
 set -euo pipefail
@@ -24,7 +24,7 @@ for name in concepts-viewer notes-viewer; do
     mkdir -p "$release/backup/$name"
     cp -a "$live/data" "$release/backup/$name/"
     # Keep manual Compose rebuilds in sync with this release.
-    cp -a app Dockerfile pyproject.toml uv.lock .dockerignore "$live/"
+    cp -a app Dockerfile pyproject.toml uv.lock package.json package-lock.json tsconfig.json .dockerignore "$live/"
 done
 cp compose.yaml "$HOME/Serving/concepts-viewer/"
 docker tag "$image" concepts-viewer-viewer
