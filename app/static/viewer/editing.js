@@ -4,15 +4,18 @@ import { rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStr
 import { STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
 import { uploadSpan } from './renderer.js';
 import { images, hiddenImages, moveQuad, imageBox } from './images.js';
-import { dirty, vis, measureAll, stop } from './camera.js';
+import { dirty, vis, stop } from './camera.js';
 import { closePanels } from './panels.js';
 
 // ---- Editing. Changes are saved beside the note, never written into it.
 const SWATCHES = [0xff000000, 0xffbd5e18, 0xff46b045, 0xff2233ff];
-let inkColor = SWATCHES[0];
+const MARKERS = [0xff28eaff, 0xff63ec7b, 0xffffce46, 0xffbd76ff];
+let penColor = SWATCHES[0], markerColor = MARKERS[0];
+const inkColor = () => view.tool === 'marker' ? markerColor : penColor;
 const undoStack = [], redoStack = [];
 const syncHistory = () => { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; };
-const run = cmd => { cmd.do(); undoStack.push(cmd); redoStack.length = 0; syncHistory(); save(); };
+const record = cmd => { undoStack.push(cmd); redoStack.length = 0; syncHistory(); save(); };
+const run = cmd => { cmd.do(); record(cmd); };
 const undo = () => { const c = undoStack.pop(); if (!c) return; setSelection([], []); c.undo(); redoStack.push(c); syncHistory(); save(); };
 const redo = () => { const c = redoStack.pop(); if (!c) return; setSelection([], []); c.do(); undoStack.push(c); syncHistory(); save(); };
 $('undo').onclick = undo; $('redo').onclick = redo;
@@ -40,7 +43,7 @@ const measureSelection = () => {
 const syncStrip = () => {
   const hasSel = !!view.selBox, pen = view.tool !== 'select';
   $('strip').hidden = !view.editing || !(hasSel || pen); $('selTools').hidden = !hasSel;
-  const shown = view.selS.length ? colors[view.selS[0]] : inkColor;
+  const shown = view.selS.length ? colors[view.selS[0]] : inkColor();
   document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', (+b.dataset.c & 0xffffff) === (shown & 0xffffff)));
 };
 function setSelection(strokes, imgs) {
@@ -75,12 +78,19 @@ const selectInside = (poly, add) => {
   setSelection([...picked], [...pickedI]);
   if (!view.selBox) toast('Nothing inside that loop. Draw around the writing.');
 };
-const strokeAt = (x, y) => {
-  const reach = 12 / view.z;
+const strokeAt = (x, y, reach = 12 / view.z) => {
   let best = -1, bestD = reach;
   for (let s = 0; s < strokeCount(); s++) {
     if (!shownNow(s) || boxes[4 * s] - reach > x || boxes[4 * s + 2] + reach < x || boxes[4 * s + 1] - reach > y || boxes[4 * s + 3] + reach < y) continue;
-    for (let i = offsets[s], e = i + counts[s]; i < e; i++) { const d = Math.hypot(P[2 * i] - x, P[2 * i + 1] - y) - widths[s] / 2; if (d < bestD) { bestD = d; best = s; } }
+    // Test the visible segments so a long line can be erased between reports.
+    const [start, count] = rangeMain[s];
+    for (let i = start; i < start + count; i++) {
+      const k = i * STRIDE, dx = data[k + 2] - data[k], dy = data[k + 3] - data[k + 1];
+      const px = x - data[k], py = y - data[k + 1];
+      const t = Math.max(0, Math.min(1, (px * dx + py * dy) / (dx * dx + dy * dy || 1)));
+      const d = Math.hypot(px - t * dx, py - t * dy) - data[k + 4];
+      if (d < bestD) { bestD = d; best = s; }
+    }
   }
   return best;
 };
@@ -106,7 +116,8 @@ const applyMatrix = (strokes, imgs, m) => {
   if (hi > lo) uploadSpan(lo, hi);
   layoutChanged();
 };
-const layoutChanged = () => { measureAll(); view.miniDirty = true; view.sectionsStale = true; dirty(); };
+const invalidateLayout = () => { view.boundsDirty = view.miniDirty = view.sectionsStale = true; };
+const layoutChanged = () => { invalidateLayout(); dirty(); };
 const setHidden = (strokes, imgs, on) => {
   let lo = Infinity, hi = 0;
   for (const s of strokes) { if (on) hidden.add(s); else hidden.delete(s); const [a, b] = flag(s, on ? HIDDEN : 0); lo = Math.min(lo, a); hi = Math.max(hi, b); }
@@ -140,7 +151,7 @@ const appendStroke = (pts, width, color, flags, dash, scale) => {
   emitLite(s);
   placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s));
   uploadSpan(start, used / STRIDE);
-  layoutChanged();
+  invalidateLayout();
   return s;
 };
 
@@ -156,6 +167,7 @@ function setEditing(on) {
 }
 function setTool(name) {
   view.tool = name;
+  showSwatches(name === 'marker' ? MARKERS : SWATCHES);
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === name));
   if (name !== 'select') setSelection([], []);
   syncStrip();
@@ -163,7 +175,7 @@ function setTool(name) {
 $('pick').onclick = () => setEditing(true);
 $('done').onclick = () => setEditing(false);
 document.querySelectorAll('.tool').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
-$('swatches').replaceChildren(...SWATCHES.map(c => {
+const showSwatches = palette => $('swatches').replaceChildren(...palette.map(c => {
   const b = document.createElement('button'), dot = document.createElement('i');
   b.className = 'swatch'; b.dataset.c = c; b.setAttribute('aria-label', colorName(c & 0xffffff));
   dot.style.background = `rgb(${c & 255},${c >> 8 & 255},${c >> 16 & 255})`; b.append(dot);
@@ -171,11 +183,13 @@ $('swatches').replaceChildren(...SWATCHES.map(c => {
     if (view.selS.length) {
       const list = view.selS.slice(), old = list.map(s => colors[s]), next = list.map((s, i) => (c & 0xffffff) | (old[i] & 0xff000000));
       run({ do: () => paint(list, next), undo: () => paint(list, old) });
-    } else inkColor = c;
+    } else if (view.tool === 'marker') markerColor = c;
+    else penColor = c;
     syncStrip();
   };
   return b;
 }));
+showSwatches(SWATCHES);
 const removeSelection = () => {
   const list = view.selS.slice(), imgs = view.selI.slice();
   setSelection([], []);
@@ -190,7 +204,7 @@ const duplicateSelection = () => {
     made.push(appendStroke(pts, widths[s], colors[s], straight[s], dashes[s], Q.slice(o, o + counts[s])));
   }
   const cmd = { do: () => setHidden(made, [], false), undo: () => setHidden(made, [], true) };
-  undoStack.push(cmd); redoStack.length = 0; syncHistory(); save();
+  record(cmd);
   setSelection(made, []);
 };
 $('del').onclick = removeSelection;
@@ -200,4 +214,4 @@ $('reset').onclick = async () => {
   if (await saves.reset()) location.reload();
 };
 
-export { run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection };
+export { record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection };

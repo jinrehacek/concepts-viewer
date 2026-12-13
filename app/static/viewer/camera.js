@@ -13,6 +13,7 @@ const vis = new Float32Array(MAX_PAL).fill(1);
 // there is other writing near it: at least NEAR_MIN strokes within its cell and the eight around it.
 const NEAR_CELL = 512, NEAR_MIN = 10;
 const measureAll = () => {
+  view.boundsDirty = false;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const cell = s => [Math.floor((boxes[4 * s] + boxes[4 * s + 2]) / 2 / NEAR_CELL), Math.floor((boxes[4 * s + 1] + boxes[4 * s + 3]) / 2 / NEAR_CELL)];
   const count = new Map(), live = [];
@@ -26,6 +27,7 @@ const measureAll = () => {
 measureAll();
 const sideOpen = () => innerWidth >= 900 && (!$('sections').hidden || !$('focus').hidden) ? 314 : 0;
 const fitView = () => {
+  if (view.boundsDirty) measureAll();
   const [bx0, by0, bx1, by1] = bounds, side = sideOpen(), pad = 70, zf = Math.min((W - side - pad) / (bx1 - bx0), (H - pad * 1.6) / (by1 - by0));
   return { cx: (bx0 + bx1) / 2 - side / 2 / zf, cy: (by0 + by1) / 2 + 18 / zf, z: zf };
 };
@@ -76,6 +78,7 @@ function draw() {
   };
   // Markers and airbrush sit under the writing, as a flat wash of their colour.
   for (const list of glass.values()) {
+    if (!list.some(c => c.sel || !(c.x1 < l || c.x0 > r || c.y1 < t || c.y0 > b))) continue;
     gl.bindFramebuffer(gl.FRAMEBUFFER, glassFbo);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);

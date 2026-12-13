@@ -1,5 +1,5 @@
 import { view, $ } from './boot.js';
-import { bounds, W, H, stop, dirty } from './camera.js';
+import { measureAll, bounds, W, H, stop, dirty } from './camera.js';
 import { images, hiddenImages } from './images.js';
 import { strokeCount, hidden, colors, offsets, counts, P } from './document.js';
 import { inkFor } from './panels.js';
@@ -8,6 +8,7 @@ import { inkFor } from './panels.js';
 const miniW = 190;
 let miniScale = 1, miniOn = true;
 function drawMini() {
+  if (view.boundsDirty) measureAll();
   view.miniDirty = false;
   const c = $('miniC'), [x0, y0, x1, y1] = bounds, s = miniW / (x1 - x0), h = Math.max(40, Math.min(190, (y1 - y0) * s)), ratio = Math.min(devicePixelRatio || 1, 2);
   miniScale = s;

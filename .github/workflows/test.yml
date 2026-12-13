@@ -17,6 +17,6 @@ jobs:
           node-version: '24'
       - run: pip install -r requirements.txt playwright
       - run: python -m unittest discover -s tests
-      - run: node --test tests/queue.mjs
+      - run: node --test tests/queue.mjs tests/ink.mjs
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser.py

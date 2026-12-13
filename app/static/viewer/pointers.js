@@ -1,17 +1,153 @@
 import { $, view, canvas, ptrs, calm } from './boot.js';
-import { toWorld, dirty, stop, W, H, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
+import { toWorld, dirty, stop, W, H, dpr, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
 import { isIdentity } from './persistence.js';
 import { invert, identity } from './document.js';
-import { run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection } from './editing.js';
+import { record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection } from './editing.js';
 import { inTime, playing, pause, play } from './replay.js';
 import { goSection, togglePanel, panels, closePanels } from './panels.js';
 import { setDark, fullScreen, leaveToList } from './menu.js';
 import { toggleMini } from './minimap.js';
+import { startStroke, SETTINGS, tipPredictor } from './ink.js';
+import { inkMetrics } from './ink-metrics.js';
 
 // ---- Pointers
 let pinch = null, vx = 0, vy = 0, lastMove = 0, lastTap = 0, tapX = 0, tapY = 0, moved = 0;
-let gesture = null, lasso = [], grabX = 0, grabY = 0, inkPts = [], addMode = false;
-const clearOverlay = () => { lasso = []; $('lassoPath').setAttribute('points', ''); $('inkPath').setAttribute('points', ''); };
+let gesture = null, lasso = [], grabX = 0, grabY = 0, addMode = false;
+const clearOverlay = () => { lasso = []; $('lassoPath').setAttribute('points', ''); clearInk(); };
+
+// ---- Ink in progress. Samples are [x, y, pressure] in canvas units, one per pen report, including the reports the
+// browser bundles into a single event (coalesced events), which is what keeps fast curves round.
+// Normal writing uses a 1× overlay and a predictive pen tip. The comparison
+// modes keep their native-resolution baseline unless explicitly set to 1×.
+const options = new URLSearchParams(location.search);
+const inkMode = options.get('ink');
+const diagnostics = ['debug', 'raw', 'predict'].includes(inkMode);
+const predict = !diagnostics || inkMode === 'predict';
+const metrics = diagnostics ? inkMetrics(inkMode === 'debug' ? 'normal' : inkMode) : null;
+const nativePreview = diagnostics && options.get('preview') !== '1';
+const inkC = $('inkC'), inkCtx = inkC.getContext('2d');
+// Keep finished pen strokes on the overlay during a burst of writing. A camera
+// change or undo can redraw the board sooner, so retire the overlay on actual draw.
+const tip = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+tip.setAttribute('stroke-linecap', 'round');
+$('over').append(tip);
+let stroke = null, inkStyle = null, painted = 0, pendingInk = false, redrawTimer;
+const wipeInk = () => {
+  tip.removeAttribute('stroke');
+  inkCtx.setTransform(1, 0, 0, 1, 0, 0);
+  inkCtx.clearRect(0, 0, inkC.width, inkC.height);
+  painted = 0;
+};
+function clearInk() {
+  if (stroke) metrics?.cancel();
+  stroke = inkStyle = null;
+  if (pendingInk) dirty();
+  else wipeInk();
+}
+export function boardDrawn() {
+  if (!pendingInk && !stroke) return;
+  clearTimeout(redrawTimer);
+  pendingInk = false;
+  wipeInk();
+  if (stroke) drawInk();
+}
+function drawInk(done = false) {
+  const scale = nativePreview ? dpr : 1, w = Math.round(W * scale), h = Math.round(H * scale);
+  if (inkC.width !== w || inkC.height !== h) {
+    inkC.width = w; inkC.height = h; painted = 0;
+  }
+  const { pts, q } = stroke;
+  const X = i => (pts[2 * i] - view.cx) * view.z + W / 2, Y = i => (pts[2 * i + 1] - view.cy) * view.z + H / 2;
+  const width = inkStyle.width * view.z / 128;
+  inkCtx.setTransform(scale, 0, 0, scale, 0, 0);
+  inkCtx.strokeStyle = inkCtx.fillStyle = inkStyle.color; inkCtx.lineCap = 'round';
+  if (!painted) {
+    inkCtx.beginPath(); inkCtx.arc(X(0), Y(0), width * q[0] / 2, 0, 2 * Math.PI); inkCtx.fill();
+    painted = 1;
+  }
+  // Each quadratic ends halfway to the next report. Earlier pieces never need repainting.
+  for (; painted < q.length; painted++) {
+    const i = painted - 1;
+    inkCtx.beginPath(); inkCtx.lineWidth = width * q[i];
+    if (!i) inkCtx.moveTo(X(0), Y(0));
+    else inkCtx.moveTo((X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
+    inkCtx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+    inkCtx.stroke();
+  }
+  // The permanent curve stops at a midpoint. Bridge the remaining distance
+  // with a temporary line so the rounded end follows the latest raw report.
+  const i = q.length - 1;
+  if (i) {
+    const x = (X(i - 1) + X(i)) / 2, y = (Y(i - 1) + Y(i)) / 2;
+    const tx = (inkStyle.x - view.cx) * view.z + W / 2, ty = (inkStyle.y - view.cy) * view.z + H / 2;
+    if (done) {
+      inkCtx.beginPath(); inkCtx.lineWidth = width * q[i];
+      inkCtx.moveTo(x, y); inkCtx.lineTo(tx, ty); inkCtx.stroke();
+    } else {
+      showTip(x, y, tx, ty, width * q[i]);
+    }
+  }
+  if (!done && inkStyle.raw) drawRawTip(inkStyle.raw);
+}
+function showTip(x, y, tx, ty, width) {
+  tip.setAttribute('stroke', inkStyle.color);
+  tip.setAttribute('stroke-width', width);
+  tip.setAttribute('opacity', inkC.style.opacity);
+  tip.setAttribute('x1', x); tip.setAttribute('y1', y);
+  tip.setAttribute('x2', tx); tip.setAttribute('y2', ty);
+}
+// Raw reports can arrive before pointermove. Only pointermove feeds the saved stroke.
+canvas.addEventListener('pointerrawupdate', event => {
+  if (!stroke || gesture !== 'ink' || event.pointerId !== penId || event.pointerType !== 'pen') return;
+  const e = event.getCoalescedEvents?.().at(-1) || event;
+  metrics?.raw(e);
+  if (inkMode === 'debug' || e.timeStamp < inkStyle.moveTime) return;
+  // A board redraw can arrive between raw input and the matching move.
+  if (inkStyle.predict) predictTip(e);
+  else inkStyle.raw = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
+  drawRawTip(inkStyle.raw);
+}, { passive: true });
+function predictTip(e) {
+  const style = inkStyle;
+  style.raw = style.predict(e);
+  if (style.raw.timeStamp !== e.timeStamp) return;
+  style.actual = { clientX: e.clientX, clientY: e.clientY, timeStamp: e.timeStamp };
+  // Return to the last contact point when the pen pauses.
+  if (!style.timer) style.timer = setTimeout(function settle() {
+    if (style !== inkStyle) return;
+    const wait = 28 - (performance.now() - style.actual.timeStamp);
+    if (wait > 0) { style.timer = setTimeout(settle, wait); return; }
+    style.timer = 0;
+    style.raw = style.actual;
+    drawRawTip(style.actual);
+  }, 28);
+}
+function drawRawTip(e) {
+  if (stroke.q.length === 1) {
+    showTip((stroke.pts[0] - view.cx) * view.z + W / 2, (stroke.pts[1] - view.cy) * view.z + H / 2,
+      e.clientX, e.clientY, inkStyle.width * view.z * stroke.q[0] / 128);
+  } else {
+    tip.setAttribute('x2', e.clientX); tip.setAttribute('y2', e.clientY);
+  }
+}
+function addSamples(e) {
+  const began = metrics && performance.now();
+  const reports = e.getCoalescedEvents?.();
+  const list = reports?.length ? reports : [e];
+  inkStyle.moveTime = list.at(-1).timeStamp;
+  if (inkStyle.raw && inkStyle.moveTime >= inkStyle.raw.timeStamp) inkStyle.raw = null;
+  for (const c of list) {
+    const [x, y] = toWorld(c.clientX, c.clientY);
+    inkStyle.x = x; inkStyle.y = y;
+    if (inkStyle.predict) {
+      if (e.type === 'pointerdown') inkStyle.predict(c);
+      else predictTip(c);
+    }
+    stroke.add(x, y, c.pointerType === 'pen' ? c.pressure : .5);
+  }
+  drawInk();
+  metrics?.input(e, list, began);
+}
 const insideSelection = (sx, sy) => {
   if (!view.selBox) return false;
   const [x, y] = toWorld(sx, sy), m = 8 / view.z;
@@ -26,17 +162,54 @@ const commitDrag = () => {
   run({ do: () => applyMatrix(list, imgs, m), undo: () => applyMatrix(list, imgs, inverse) });
   measureSelection(); dirty();
 };
+let penId = null, erased = [], eraserPoint = null;
+function eraseAt(e) {
+  const reports = e.getCoalescedEvents?.();
+  for (const c of reports?.length ? reports : [e]) {
+    const [x, y] = toWorld(c.clientX, c.clientY), [ax, ay] = eraserPoint || [x, y];
+    const radius = 5 / view.z;
+    // Cover the gap when the eraser crosses a thin line between reports.
+    const steps = Math.max(1, Math.ceil(Math.hypot(x - ax, y - ay) / radius));
+    for (let i = 1; i <= steps; i++) {
+      const s = strokeAt(ax + (x - ax) * i / steps, ay + (y - ay) * i / steps, radius);
+      if (s >= 0) { erased.push(s); setHidden([s], [], true); }
+    }
+    eraserPoint = [x, y];
+  }
+}
 canvas.addEventListener('pointerdown', e => {
+  // A palm may land either before or after the nib. Only the pen owns its gesture.
+  if (penId !== null) return;
+  if (view.editing && e.pointerType === 'pen') {
+    penId = e.pointerId;
+    if (ptrs.size) { ptrs.clear(); clearOverlay(); view.drag = null; }
+    canvas.classList.remove('drag'); $('box').classList.remove('busy');
+  }
   stop();
   try { canvas.setPointerCapture(e.pointerId); } catch {}
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); pinch = null; vx = vy = 0; moved = 0; lastMove = performance.now();
   if (e.pointerType === 'pen') view.stylusSeen = true;
   const fingerLooks = e.pointerType === 'touch' && view.stylusSeen && view.tool !== 'select';
   if (!view.editing || view.spaceHeld || e.button === 1 || fingerLooks) { gesture = 'view'; canvas.classList.add('drag'); return; }
-  if (ptrs.size > 1) { gesture = 'view'; clearOverlay(); inkPts = []; view.drag = null; $('box').classList.remove('busy'); dirty(); return; }
+  if (ptrs.size > 1) { gesture = 'view'; clearOverlay(); view.drag = null; $('box').classList.remove('busy'); dirty(); return; }
+  if (e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32))) {
+    gesture = 'erase'; setSelection([], []); erased = []; eraserPoint = null; eraseAt(e); return;
+  }
   addMode = e.shiftKey;
-  if (view.tool !== 'select') { gesture = 'ink'; inkPts = [...toWorld(e.clientX, e.clientY)]; const c = view.tool === 'marker' ? (inkColor & 0xffffff) | 0x5a000000 : inkColor;
-    const p = $('inkPath'); p.setAttribute('stroke', `rgb(${c & 255},${c >> 8 & 255},${c >> 16 & 255})`); p.setAttribute('stroke-opacity', view.tool === 'marker' ? .35 : 1); p.setAttribute('stroke-width', inkWidth() * view.z); return; }
+  if (view.tool !== 'select') {
+    gesture = 'ink'; painted = 0;
+    clearTimeout(redrawTimer);
+    if (pendingInk && (view.tool === 'marker' || inkC.style.opacity !== '1')) draw();
+    stroke = startStroke(view.tool === 'marker' ? { ...SETTINGS, thinning: 0 } : SETTINGS);
+    const c = view.tool === 'marker' ? (inkColor() & 0xffffff) | 0x5a000000 : inkColor(), r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
+    // Dark paper shows black ink as light grey and lightens colours a little, as the renderer does.
+    const lift = v => Math.round(v + (255 - v) * .18), dark = view.dark && view.tool !== 'marker';
+    const color = !dark ? `rgb(${r},${g},${b})` : (.3 * r + .59 * g + .11 * b) / 255 < .3 ? 'rgb(232,235,237)' : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
+    inkStyle = { width: inkWidth(), color, argb: c };
+    if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
+    inkC.style.opacity = view.tool === 'marker' ? .35 : 1;
+    addSamples(e); return;
+  }
   if (!addMode && insideSelection(e.clientX, e.clientY)) { gesture = 'move'; [grabX, grabY] = toWorld(e.clientX, e.clientY); view.drag = { m: identity.slice() }; return; }
   gesture = 'lasso'; lasso = [e.clientX, e.clientY];
 });
@@ -45,20 +218,12 @@ canvas.addEventListener('pointermove', e => {
   if (!p) { if (view.editing && view.tool === 'select') canvas.classList.toggle('over', insideSelection(e.clientX, e.clientY)); return; }
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   moved += Math.hypot(dx, dy);
+  if (gesture === 'erase') { eraseAt(e); return; }
   if (gesture === 'lasso') {
     if (Math.hypot(e.clientX - lasso[lasso.length - 2], e.clientY - lasso[lasso.length - 1]) > 5) { lasso.push(e.clientX, e.clientY); $('lassoPath').setAttribute('points', lasso.join(' ')); }
     return;
   }
-  if (gesture === 'ink') {
-    const [x, y] = toWorld(e.clientX, e.clientY), n = inkPts.length;
-    if (Math.hypot(x - inkPts[n - 2], y - inkPts[n - 1]) * view.z > 1.5) {
-      inkPts.push(x, y);
-      const screen = [];
-      for (let i = 0; i < inkPts.length; i += 2) screen.push((inkPts[i] - view.cx) * view.z + W / 2, (inkPts[i + 1] - view.cy) * view.z + H / 2);
-      $('inkPath').setAttribute('points', screen.join(' '));
-    }
-    return;
-  }
+  if (gesture === 'ink') { if (inkStyle) addSamples(e); return; }
   if (gesture === 'move') { const [x, y] = toWorld(e.clientX, e.clientY); view.drag.m = [1, 0, 0, 1, x - grabX, y - grabY]; $('box').classList.toggle('busy', moved > 2); dirty(); return; }
   if (ptrs.size === 1 && gesture !== 'pinching') {
     const now = performance.now(), dt = Math.max(1, now - lastMove); lastMove = now;
@@ -72,10 +237,16 @@ canvas.addEventListener('pointermove', e => {
 });
 const release = e => {
   if (!ptrs.delete(e.pointerId)) return;
+  if (e.pointerId === penId) penId = null;
   pinch = null;
   if (ptrs.size) return;
   canvas.classList.remove('drag');
   const g = gesture; gesture = null;
+  if (g === 'erase') {
+    const list = erased;
+    if (list.length) run({ do: () => setHidden(list, [], true), undo: () => setHidden(list, [], false) });
+    return;
+  }
   if (g === 'lasso') {
     const poly = [];
     for (let i = 0; i < lasso.length; i += 2) poly.push(...toWorld(lasso[i], lasso[i + 1]));
@@ -90,13 +261,18 @@ const release = e => {
     return;
   }
   if (g === 'ink') {
-    const pts = inkPts.slice(); inkPts = [];
-    clearOverlay();
-    if (pts.length >= 2) {
-      const marker = view.tool === 'marker', w = inkWidth(), c = marker ? (inkColor & 0xffffff) | 0x5a000000 : inkColor;
-      const s = appendStroke(pts, w, c, 0, 0);
-      run({ do: () => setHidden([s], [], false), undo: () => setHidden([s], [], true) });
-    }
+    if (!inkStyle) return;
+    const began = metrics && performance.now();
+    drawInk(true);
+    tip.removeAttribute('stroke');
+    const { pts, q } = stroke.finish(), { width, argb } = inkStyle;
+    stroke = inkStyle = null;
+    const s = appendStroke(pts, width, argb, 0, 0, q);
+    record({ do: () => setHidden([s], [], false), undo: () => setHidden([s], [], true) });
+    pendingInk = true;
+    if (argb >>> 24 < 255) dirty();
+    else redrawTimer = setTimeout(dirty, 250);
+    metrics?.lift(began);
     return;
   }
   if (g === 'move') return commitDrag();
@@ -117,6 +293,7 @@ const release = e => {
 };
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('lostpointercapture', release);
 
 // Resize and rotate handles
 const handleDrag = (el, kind) => {

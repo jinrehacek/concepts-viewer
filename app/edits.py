@@ -16,12 +16,21 @@ def clean_edits(edits):
     clean['hidden'] = sorted({int(x) for x in edits.get('hidden', [])})
     clean['hiddenImages'] = sorted({int(x) for x in edits.get('hiddenImages', [])})
     clean['colors'] = {str(int(k)): int(v) & 0xFFFFFFFF for k, v in edits.get('colors', {}).items()}
-    clean['ink'] = [dict(id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
-                    for i in edits.get('ink', [])]
+    clean['ink'] = [clean_ink(i) for i in edits.get('ink', [])]
     ids = [i['id'] for i in clean['ink']]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-zA-Z0-9-]{1,80}', k) for k in ids):
         raise ValueError
     return clean
+
+
+def clean_ink(i):
+    out = dict(id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
+    if 'q' in i:  # width factor per point from pen pressure, 128 = the stroke's width
+        q = [int(v) for v in i['q']]
+        if len(q) * 2 != len(out['p']) or any(not 0 <= v <= 255 for v in q):
+            raise ValueError
+        out['q'] = q
+    return out
 
 
 def merge_edits(base, mine, theirs):
@@ -52,6 +61,14 @@ def merge_edits(base, mine, theirs):
     return out
 
 
+def keep_pressure(mine, current):
+    """A tab still running a viewer from before pressure was saved sends its ink without it. Keep what's stored."""
+    stored = {i['id']: i['q'] for i in current.get('ink', []) if 'q' in i}
+    ink = [dict(i, q=stored[i['id']]) if 'q' not in i and len(stored.get(i['id'], ())) * 2 == len(i['p']) else i
+           for i in mine.get('ink', [])]
+    return dict(mine, ink=ink) if 'ink' in mine else mine
+
+
 class Conflict(Exception):
     pass
 
@@ -76,6 +93,7 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 raise Conflict('replaced')
         current = read_edits(target)
         rev = current.pop('rev', 0)
+        mine = keep_pressure(mine, current)
         history = f'{target}/history'
         os.makedirs(history, exist_ok=True)
         if not os.path.exists(f'{history}/{rev}.json'):
