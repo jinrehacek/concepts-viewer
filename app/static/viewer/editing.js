@@ -3,7 +3,7 @@ import { syncTools } from './tools.js';
 import { splitCurve } from './erase.js';
 import { $, view, toast, archived, canvas } from './boot.js';
 import { save, saves } from './persistence.js';
-import { buildChunks, curveOf, rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk } from './geometry.js';
+import { buildChunks, curveOf, rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk, rewriteStroke } from './geometry.js';
 import { times, replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
 import { uploadSpan } from './renderer.js';
 import { removedImages, images, hiddenImages, moveQuad, imageBox } from './images.js';
@@ -158,16 +158,51 @@ const appendStroke = (pts, width, color, flags, dash, scale, { group = active, k
     replaySource[s] = replaySource[original];
   }
   const p = paletteOf(s); pal[s] = p; paletteTotal[p]++;
-  measureStroke(s);
-  const start = used / STRIDE, id = allChunks.length;
-  chunkOf[s] = id; emitMain(s);
-  const lite = used / STRIDE;
-  emitLite(s);
-  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s), layer[s]);
+  const start = used / STRIDE;
+  emitChunk(s);
   uploadSpan(start, used / STRIDE);
   invalidateLayout();
   return s;
 };
+const emitChunk = s => {
+  measureStroke(s);
+  const start = used / STRIDE;
+  chunkOf[s] = allChunks.length; emitMain(s);
+  const lite = used / STRIDE;
+  emitLite(s);
+  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s), layer[s]);
+};
+// Another editor changed these strokes. Keep their indices, so undo still finds them, and draw them afresh.
+// A stroke that fits its old slots keeps its place in the paint order. Otherwise it is drawn on top,
+// and its old capsules stay hidden in their chunks until the next repack.
+let retired = 0;
+export function redrawStrokes(list) {
+  const moved = [];
+  let lo = Infinity, hi = 0;
+  for (const s of list) {
+    paletteTotal[pal[s]]--; pal[s] = paletteOf(s); paletteTotal[pal[s]]++;
+    const [m0, mn] = rangeMain[s], [l0, ln] = rangeLite[s], left = rewriteStroke(s);
+    if (left < 0) { measureStroke(s); moved.push(s); continue; }
+    refreshBounds(s);
+    retired += left;
+    lo = Math.min(lo, m0, l0); hi = Math.max(hi, m0 + mn, l0 + ln);
+  }
+  for (const s of moved) retired += rangeMain[s][1] + rangeLite[s][1];
+  // Repack once hidden leftovers make up a quarter of the instances, so draw calls don't grow all lesson.
+  if (moved.length > 64 || retired * 4 > used / STRIDE) {
+    buildChunks();
+    uploadSpan(0, used / STRIDE);
+    retired = 0;
+  } else {
+    for (const s of moved) { const [a, b] = flag(s, HIDDEN); lo = Math.min(lo, a); hi = Math.max(hi, b); }
+    if (hi > lo) uploadSpan(lo, hi);
+    const start = used / STRIDE;
+    for (const s of moved) emitChunk(s);
+    if (moved.length) uploadSpan(start, used / STRIDE);
+  }
+  view.miniDirty = true;
+  layoutChanged();
+}
 
 function setEditing(on) {
   if (archived) return;
@@ -265,7 +300,7 @@ export function erasePath(path, radius, whole) {
   run({ do: () => swap(originals, made), undo: () => swap(made, originals) });
 }
 
-function renderLayers() {
+export function renderLayers() {
   $('layersButton').title = 'Layers · ' + names.get(active);
   $('layerList').replaceChildren(...Array.from(names, ([id, name]) => {
     const row = document.createElement('div');

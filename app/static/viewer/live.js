@@ -1,9 +1,9 @@
-import { names, muted } from './layers.js';
+import { muted } from './layers.js';
 import { $, archived, manifest, ptrs, toast, view } from './boot.js';
 import { W, H, draw } from './camera.js';
-import { STRAIGHT, WASH, inkIds, N0 } from './document.js';
-import { appendStroke } from './editing.js';
-import { saves, snapshot, rememberInk, onMerge, reloadMerged } from './persistence.js';
+import { saves, onMerge, reloadMerged } from './persistence.js';
+import { reconcile } from './remote.js';
+import { seen, gone, viewMessage, resetPresence, onPresence, renewViewer } from './presence.js';
 
 const drawing = manifest.generation || manifest.fingerprint;
 let socket, retry = 500, reconnect;
@@ -38,13 +38,16 @@ function remove(id) {
   item.line.remove();
   previews.delete(id);
 }
-function receive({ peer, key, layer = 'notes', p, w, c, cancel, left }) {
+function receive(data) {
+  const { peer, key, layer = 'notes', p, w, c, cancel, left } = data;
   if (left) {
     for (const [id, item] of previews) if (item.peer === peer) remove(id);
-    return;
+    return gone(peer);
   }
+  if (data.view) return seen(data);
   const id = peer + ':' + key;
   if (cancel) return remove(id);
+  if (!Array.isArray(p)) return;
   let item = previews.get(id);
   if (!item) {
     if (previews.size >= 128) remove(previews.keys().next().value);
@@ -74,30 +77,11 @@ function receive({ peer, key, layer = 'notes', p, w, c, cancel, left }) {
   item.timer = setTimeout(() => remove(id), 10000);
 }
 
-// Additions keep existing stroke indices and local undo commands valid. Other
-// edits can invalidate those commands, so rebuild from disk once idle.
+// Patch this tab in place. Reload only when the incoming state can't be reproduced here.
 function apply(state) {
-  const local = snapshot();
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  for (const field of ['strokes', 'images', 'colors', 'hidden', 'hiddenImages', 'layers', 'widths', 'assignments']) {
-    if (!same(local[field], state[field])) return reloadMerged();
-  }
-  const incoming = new Map(state.ink.map(i => [i.id, i]));
-  for (const stroke of local.ink) {
-    const other = incoming.get(stroke.id);
-    if (!other || Object.keys(stroke).length !== Object.keys(other).length ||
-        Object.keys(stroke).some(k => !same(stroke[k], other[k]))) return reloadMerged();
-    incoming.delete(stroke.id);
-  }
-  const known = new Set(inkIds.slice(N0));
-  for (const id of incoming.keys()) if (known.has(id)) return reloadMerged();
-  for (const i of incoming.values()) {
-    // Older fragments must be inserted into the replay timeline on reload.
-    if (i.replaySource || i.replayOrder < N0) return reloadMerged();
-    if (i.layer && !names.has(i.layer)) names.set(i.layer, i.layer.slice(0, 64));
-    rememberInk(i);
-    appendStroke(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.q, { group: i.layer || 'notes', key: i.id, time: i.t, order: i.replayOrder });
-  }
+  let done = false;
+  try { done = reconcile(state); } catch (error) { console.error(error); }
+  if (!done) return reloadMerged();
   saves.adopt(state.rev);
   const saved = new Set(state.ink.map(i => i.id));
   for (const [id, item] of previews) if (saved.has(item.key)) remove(id);
@@ -138,23 +122,39 @@ function connect() {
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('drawing', drawing);
   const ws = socket = new WebSocket(url);
+  ws.onopen = () => announce(true);
   ws.onmessage = event => {
     retry = 500;
     const data = JSON.parse(event.data);
     if ('rev' in data) refresh(data.rev);
+    else if ('taken' in data) { if (renewViewer(data.taken)) announce(true); }
     else receive(data);
   };
   ws.onclose = event => {
     if (socket !== ws) return;
     for (const id of previews.keys()) remove(id);
+    resetPresence();
     if (event.code === 1008 && event.reason === 'replaced') return replaced();
     reconnect = setTimeout(connect, retry);
     retry = Math.min(15000, retry * 2);
   };
 }
+// Others can follow this view. Send it at most ten times a second, and only when it changed.
+let sentView = '', lastSent = 0, viewTimer = 0;
+export function announce(force = false) {
+  if (socket?.readyState !== 1) return;
+  const message = viewMessage(), text = JSON.stringify(message);
+  if (!force && text === sentView) return;
+  clearTimeout(viewTimer);
+  const wait = 100 - (performance.now() - lastSent);
+  if (!force && wait > 0) { viewTimer = setTimeout(announce, wait); return; }
+  socket.send(text);
+  sentView = text; lastSent = performance.now();
+}
 export function startLive() {
   if (archived) return;
   onMerge(refresh);
+  onPresence(announce);
   connect();
   addEventListener('pagehide', () => {
     clearTimeout(reconnect);

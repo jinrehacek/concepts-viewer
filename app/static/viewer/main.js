@@ -7,12 +7,13 @@ import { used, prepMs, passes } from './geometry.js';
 import { STRIDE, paletteNames } from './document.js';
 import { images, failedImages, loadImage } from './images.js';
 import { sections } from './panels.js';
-import { snapshot, REJOIN } from './persistence.js';
+import { snapshot, saves, REJOIN } from './persistence.js';
 import { cursor } from './replay.js';
-import { startLive, positionInk } from './live.js';
+import { startLive, positionInk, announce } from './live.js';
+import { checkFollow } from './presence.js';
 import { setEditing, setTool } from './editing.js';
 
-onDraw(() => { boardDrawn(); positionInk(); drawMiniView(); queueHash(); });
+onDraw(() => { checkFollow(); boardDrawn(); positionInk(); drawMiniView(); queueHash(); announce(); });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('Graphics were reset. Reloading…'); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 
@@ -28,6 +29,7 @@ window.__viewer = { instanceCount: () => used / STRIDE, prepMs, images: images.l
   get view() { return { cx: view.cx, cy: view.cy, z: view.z, W, H, dpr }; }, get selected() { return { strokes: view.selS.length, images: view.selI.length }; },
   get sections() { return sections.map(h => ({ level: h.level, n: h.strokes.length, x: Math.round(h.x0), y: Math.round(h.y0), w: Math.round(h.x1 - h.x0), h: Math.round(h.y1 - h.y0) })); },
   state: () => { const e = snapshot(); return { moved: Object.keys(e.strokes).length, images: Object.keys(e.images).length, hidden: e.hidden.length, hiddenImages: e.hiddenImages.length, colors: Object.keys(e.colors).length, ink: e.ink.length }; },
+  edits: () => snapshot(), rev: () => saves.revision,
   stats: { glassPasses: () => [...passes.values()].reduce((n, pass) => n + pass.glass.size, 0), uTime: () => view.uTime, cursor: () => cursor }, jump: (x, y, zz) => { stop(); view.cx = x; view.cy = y; view.z = zz; draw(); } };
 let rejoin = null;
 try { rejoin = JSON.parse(sessionStorage.getItem(REJOIN)); sessionStorage.removeItem(REJOIN); } catch {}
