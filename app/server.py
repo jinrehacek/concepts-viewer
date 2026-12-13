@@ -1,6 +1,14 @@
 """HTTP interface for the notes library and viewer."""
 
-import html, json, mimetypes, os, re, shutil, tempfile, time, traceback
+import html
+import json
+import mimetypes
+import os
+import re
+import shutil
+import tempfile
+import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
@@ -31,7 +39,10 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 HOME_LINK = os.environ.get('HOME_LINK', '')
 MAX_UPLOAD = int(os.environ.get('MAX_UPLOAD_BYTES', 2 * 2**30))
 MAX_EDITS = 64 * 2**20
-CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'"
+CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'"
+)
 
 
 class Handler(BaseHTTPRequestHandler):

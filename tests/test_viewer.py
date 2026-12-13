@@ -1,14 +1,14 @@
 import io
 import json
 import os
-from pathlib import Path
 import struct
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
 import uuid
 import zipfile
+from pathlib import Path
+from unittest.mock import patch
 
 import msgpack
 
@@ -16,7 +16,6 @@ import concepts
 import edits
 import exporter
 import storage
-
 
 IDENT = '12345678-1234-1234-1234-123456789abc'
 

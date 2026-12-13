@@ -1,6 +1,9 @@
 """Revision-aware saves shared by all transports."""
 
-import json, math, os, re
+import json
+import math
+import os
+import re
 
 from storage import edits_lock, write_json
 
@@ -156,7 +159,7 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 with open(f'{history}/{base_rev}{suffix}.json') as f:
                     base = json.load(f)
             except FileNotFoundError:
-                raise Conflict('expired')
+                raise Conflict('expired') from None
             if any('id' not in stroke for stroke in base.get('ink', [])):
                 raise Conflict('expired')
             result = merge_edits(base, mine, current)

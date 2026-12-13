@@ -1,6 +1,14 @@
 """On-disk notes, library layout, replacement and recovery."""
 
-import json, os, re, shutil, tempfile, threading, traceback, uuid, zipfile
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import traceback
+import uuid
+import zipfile
 
 import exporter
 

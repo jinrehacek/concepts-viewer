@@ -2,19 +2,23 @@
 
 import io
 import os
-from PIL import Image
 import tempfile
 import threading
+
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 
 def pen(page, points):
     """Draw with a pressure-sensitive pen. Playwright's mouse has no pressure, so this goes through CDP."""
     cdp = page.context.new_cdp_session(page)
-    send = lambda kind, x, y, force, buttons=1: cdp.send(
-        'Input.dispatchMouseEvent',
-        dict(type=kind, x=x, y=y, button='left', buttons=buttons, clickCount=1, pointerType='pen', force=force),
-    )
+
+    def send(kind, x, y, force, buttons=1):
+        cdp.send(
+            'Input.dispatchMouseEvent',
+            dict(type=kind, x=x, y=y, button='left', buttons=buttons, clickCount=1, pointerType='pen', force=force),
+        )
+
     x, y, force = points[0]
     send('mousePressed', x, y, force)
     for x, y, force in points[1:]:
@@ -533,7 +537,8 @@ def exercise(browser, url):
     remote_edits(browser, url, upload(12), api)
     assert not errors, errors
     print(
-        'Browser passed: two editors, remote edits in place, following, replacement, archive, tablet input and eraser undo.'
+        'Browser passed: two editors, remote edits in place, following, replacement, archive, '
+        'tablet input and eraser undo.'
     )
 
 
@@ -548,7 +553,7 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         threading.Thread(target=http.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM'), args=['--enable-unsafe-swiftshader'])
         try:
-            exercise(browser, 'http://127.0.0.1:%s' % http.server_port)
+            exercise(browser, f'http://127.0.0.1:{http.server_port}')
         finally:
             browser.close()
             http.shutdown()

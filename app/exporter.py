@@ -1,9 +1,17 @@
 """Convert a decoded drawing to viewer assets."""
 
-import gzip, hashlib, io, json, math, os, re, struct, uuid
+import gzip
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import struct
 from array import array
 
 import pypdfium2 as pdfium
+
 from concepts import ConceptsError, decode, open_archive, read_member
 
 FORMAT = 7  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start

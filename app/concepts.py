@@ -1,6 +1,10 @@
 """Read Concepts .concepts files (Android/Windows) and export them for the web viewer."""
 
-import math, re, struct, uuid, zipfile
+import math
+import re
+import struct
+import uuid
+import zipfile
 
 import msgpack
 from msgpack import ExtType
@@ -238,7 +242,7 @@ def open_archive(path):
     try:
         z = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError):
-        raise ConceptsError('This isn’t a Concepts file. Upload a .concepts file exported from Concepts.')
+        raise ConceptsError('This isn’t a Concepts file. Upload a .concepts file exported from Concepts.') from None
     return z
 
 
@@ -252,7 +256,7 @@ def decode(z):
         tree = msgpack.unpackb(read_member(z, 'tree.pack'), **UNPACK)
         layers = tree[1][4]
     except (ValueError, IndexError, TypeError, msgpack.UnpackException):
-        raise ConceptsError('This .concepts file is damaged or uses a format this viewer doesn’t know yet.')
+        raise ConceptsError('This .concepts file is damaged or uses a format this viewer doesn’t know yet.') from None
     note = Note()
     pending, ids = [], set()
     for index, layer in enumerate(layers):
