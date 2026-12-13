@@ -91,12 +91,16 @@ class LiveTest(unittest.TestCase):
         c.send(json.dumps(dict(view=[1, 1, 10, 10], viewer='tab-a', secret='page-a')))
         self.assertEqual(json.loads(c.recv(2))['viewer'], 'tab-b')
         self.assertEqual(json.loads(b.recv(2))['view'], [1, 1, 10, 10])
+        # Its old connection is closed, so a late frame from it can't take the id back.
+        with self.assertRaises(ConnectionClosedError):
+            a.recv(2)
+        self.assertTrue(json.loads(b.recv(2))['left'])
+        self.assertTrue(json.loads(c.recv(2))['left'])
         # A socket can't speak for another viewer once it has one.
         b.send(json.dumps(dict(view=[9, 9, 10, 10], viewer='tab-a', secret='page-a')))
         with self.assertRaises(ConnectionClosedError):
             b.recv(2)
-        for ws in a, c:
-            self.assertTrue(json.loads(ws.recv(2))['left'])
+        self.assertTrue(json.loads(c.recv(2))['left'])
 
     def test_views_never_disconnect(self):
         room, outbox = ('note', 'v1'), queue.Queue(maxsize=64)

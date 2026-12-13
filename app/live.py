@@ -20,6 +20,7 @@ from storage import edits_lock
 rooms = {}
 views = {}  # room -> {socket: latest view message}
 secrets = {}  # socket -> the secret its page sent with its views. Never relayed.
+superseded = set()  # old sockets of pages that reconnected
 lock = threading.Lock()
 
 
@@ -66,7 +67,7 @@ def remember(room, ws, outbox, message, secret):
     takes its id back. Returns False when another page holds the id, as a duplicated tab does."""
     with lock:
         seen = views.setdefault(room, {})
-        if ws in seen and seen[ws]['viewer'] != message['viewer']:
+        if ws in superseded or (ws in seen and seen[ws]['viewer'] != message['viewer']):
             raise ValueError
         if ws not in seen:
             holder = next((other for other, m in seen.items() if m['viewer'] == message['viewer']), None)
@@ -76,7 +77,15 @@ def remember(room, ws, outbox, message, secret):
                 except queue.Full:
                     pass
                 return False
-            seen.pop(holder, None)
+            if holder is not None:
+                # Only the newest connection owns the id. The old one goes, and others hear it left.
+                del seen[holder]
+                rooms[room].pop(holder, None)
+                superseded.add(holder)
+                try:
+                    holder.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
             try:
                 for other in seen.values():
                     outbox.put_nowait(json.dumps(other))
@@ -171,6 +180,7 @@ def connect(handler, target):
         finally:
             with lock:
                 secrets.pop(ws, None)
+                superseded.discard(ws)
                 for table in rooms, views:
                     if room in table:
                         table[room].pop(ws, None)
