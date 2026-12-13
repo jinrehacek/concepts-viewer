@@ -1,3 +1,4 @@
+import { names, muted } from './layers.js';
 import { $, archived, manifest, ptrs, toast, view } from './boot.js';
 import { W, H, draw } from './camera.js';
 import { STRAIGHT, WASH, inkIds, N0 } from './document.js';
@@ -12,6 +13,7 @@ const group = svg('g');
 $('over').prepend(group);
 
 export function positionInk() {
+  for (const item of previews.values()) item.line.style.display = muted.has(item.layer) ? 'none' : '';
   group.setAttribute('transform', `translate(${W / 2} ${H / 2}) scale(${view.z}) translate(${-view.cx} ${-view.cy})`);
 }
 
@@ -21,7 +23,7 @@ export function previewInk({ pts }, style) {
   const { key, width: w, argb } = style;
   while (style.sent < pts.length && socket.bufferedAmount <= 65536) {
     const p = pts.slice(style.sent, style.sent + 512);
-    socket.send(JSON.stringify({ key, w, c: argb >>> 0, p }));
+    socket.send(JSON.stringify({ key, layer: style.group, w, c: argb >>> 0, p }));
     style.sent += p.length;
   }
 }
@@ -36,7 +38,7 @@ function remove(id) {
   item.line.remove();
   previews.delete(id);
 }
-function receive({ peer, key, p, w, c, cancel, left }) {
+function receive({ peer, key, layer = 'notes', p, w, c, cancel, left }) {
   if (left) {
     for (const [id, item] of previews) if (item.peer === peer) remove(id);
     return;
@@ -56,7 +58,8 @@ function receive({ peer, key, p, w, c, cancel, left }) {
     line.setAttribute('stroke-linejoin', 'round');
     line.setAttribute('fill', 'none');
     group.append(line);
-    item = { peer, key, line };
+    line.style.display = muted.has(layer) ? 'none' : '';
+    item = { peer, key, line, layer };
     previews.set(id, item);
   }
   const points = item.line.points;
@@ -76,7 +79,7 @@ function receive({ peer, key, p, w, c, cancel, left }) {
 function apply(state) {
   const local = snapshot();
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  for (const field of ['strokes', 'images', 'colors', 'hidden', 'hiddenImages']) {
+  for (const field of ['strokes', 'images', 'colors', 'hidden', 'hiddenImages', 'layers', 'widths', 'assignments']) {
     if (!same(local[field], state[field])) return reloadMerged();
   }
   const incoming = new Map(state.ink.map(i => [i.id, i]));
@@ -89,8 +92,11 @@ function apply(state) {
   const known = new Set(inkIds.slice(N0));
   for (const id of incoming.keys()) if (known.has(id)) return reloadMerged();
   for (const i of incoming.values()) {
+    // Older fragments must be inserted into the replay timeline on reload.
+    if (i.replaySource || i.replayOrder < N0) return reloadMerged();
+    if (i.layer && !names.has(i.layer)) names.set(i.layer, i.layer.slice(0, 64));
     rememberInk(i);
-    appendStroke(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.q, i.id, i.t);
+    appendStroke(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.q, { group: i.layer || 'notes', key: i.id, time: i.t, order: i.replayOrder });
   }
   saves.adopt(state.rev);
   const saved = new Set(state.ink.map(i => i.id));

@@ -1,6 +1,7 @@
+import { names, muted, opacity } from './layers.js';
 import { manifest, $, canvas, view, gl, calm } from './boot.js';
 import { MAX_PAL, strokeCount, hidden, identity, LOD_ZOOM, scaleOf } from './document.js';
-import { boxes, glass, chunks } from './geometry.js';
+import { boxes, passes } from './geometry.js';
 import { images, hiddenImages, moveQuad } from './images.js';
 import { sizeGlass, imgProg, emptyVao, U, inkProg, vao, inst, bindChunk, glassFbo, blitProg, glassTex } from './renderer.js';
 
@@ -51,11 +52,12 @@ function draw() {
   gl.clearColor(paper[0], paper[1], paper[2], 1); gl.clear(gl.COLOR_BUFFER_BIT);
   const hw = W / 2 / view.z, hh = H / 2 / view.z, l = view.cx - hw, r = view.cx + hw, t = view.cy - hh, b = view.cy + hh, live = liveM();
 
-  if (view.imageAlpha > 0) {
+  const pictures = id => {
+    if (!images.length || view.imageAlpha <= 0) return;
     gl.useProgram(imgProg); gl.bindVertexArray(emptyVao);
-    gl.uniform2f(U.m.uC, view.cx, view.cy); gl.uniform2f(U.m.uV, V[0], V[1]); gl.uniform1f(U.m.uZ, dz); gl.uniform1f(U.m.uDark, view.dark ? 1 : 0); gl.uniform1f(U.m.uAlpha, view.imageAlpha);
+    gl.uniform2f(U.m.uC, view.cx, view.cy); gl.uniform2f(U.m.uV, V[0], V[1]); gl.uniform1f(U.m.uZ, dz); gl.uniform1f(U.m.uDark, view.dark ? 1 : 0); gl.uniform1f(U.m.uAlpha, view.imageAlpha * (opacity.get(id) ?? 1));
     images.forEach((im, i) => {
-      if (!im.tex || im.rank > view.uTime || hiddenImages.has(i)) return;
+      if (im.layer !== id || !im.tex || im.rank > view.uTime || hiddenImages.has(i)) return;
       let f = im.flat;
       if (im.sel && view.drag) { f = f.slice(); moveQuad(f, live); }
       else if (im.x1 < l || im.x0 > r || im.y1 < t || im.y0 > b) return;
@@ -63,7 +65,7 @@ function draw() {
       gl.bindTexture(gl.TEXTURE_2D, im.tex);
       gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
     });
-  }
+  };
   const useLite = dz < LOD_ZOOM;
   const ink = (list, wash = 0) => {
     gl.useProgram(inkProg); gl.bindVertexArray(vao);
@@ -76,20 +78,26 @@ function draw() {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, useLite ? c.liteCount : c.count);
     }
   };
-  // Markers and airbrush sit under the writing, as a flat wash of their colour.
-  for (const list of glass.values()) {
-    if (!list.some(c => c.sel || !(c.x1 < l || c.x0 > r || c.y1 < t || c.y0 > b))) continue;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, glassFbo);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
-    ink(list, 1);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(blitProg); gl.bindVertexArray(emptyVao);
-    gl.bindTexture(gl.TEXTURE_2D, glassTex);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  for (const id of names.keys()) {
+    if (muted.has(id)) continue;
+    pictures(id);
+    if (!passes.has(id)) continue;
+    const { glass, chunks } = passes.get(id);
+    // Markers and airbrush sit under the writing, as a flat wash of their colour.
+    for (const list of glass.values()) {
+      if (!list.some(c => c.sel || !(c.x1 < l || c.x0 > r || c.y1 < t || c.y0 > b))) continue;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, glassFbo);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+      ink(list, 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(blitProg); gl.bindVertexArray(emptyVao);
+      gl.bindTexture(gl.TEXTURE_2D, glassTex);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    ink(chunks);
   }
-  ink(chunks);
 
   const box = $('box');
   if (view.selBox) {

@@ -1,3 +1,4 @@
+import { muted } from './layers.js';
 import { gl, edits, manifest } from './boot.js';
 import { asMatrix, cum, byTime, times } from './document.js';
 
@@ -8,9 +9,10 @@ const imageBox = im => {
   im.x0 = Math.min(...xs); im.y0 = Math.min(...ys); im.x1 = Math.max(...xs); im.y1 = Math.max(...ys);
 };
 const moveQuad = (f, m) => { for (let k = 0; k < 8; k += 2) { const x = f[k], y = f[k + 1]; f[k] = m[0] * x + m[2] * y + m[4]; f[k + 1] = m[1] * x + m[3] * y + m[5]; } };
-const hiddenImages = new Set(edits.hiddenImages || []);
+const removedImages = new Set(edits.hiddenImages || []);
+const hiddenImages = { has: i => removedImages.has(i) || muted.has(images[i].layer) };
 const images = manifest.images.map((im, i) => {
-  const item = { ...im, flat: new Float32Array(im.quad.flat()), tex: null, sel: false, rank: 0 };
+  const item = { layer: 'source', ...im, flat: new Float32Array(im.quad.flat()), tex: null, sel: false, rank: 0 };
   const saved = (edits.images || {})[i];
   if (saved) { const m = asMatrix(saved); cum.images.set(i, m); moveQuad(item.flat, m); }
   // An image appears in a replay just after the last stroke written before it.
@@ -49,4 +51,4 @@ const loadImage = im => new Promise(done => {
   el.src = im.src;
 });
 
-export { images, hiddenImages, moveQuad, imageBox, failedImages, loadImage };
+export { removedImages, images, hiddenImages, moveQuad, imageBox, failedImages, loadImage };

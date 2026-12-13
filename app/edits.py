@@ -1,5 +1,5 @@
 """Revision-aware saves shared by all transports."""
-import json, os, re
+import json, math, os, re
 
 from storage import edits_lock, write_json
 
@@ -16,15 +16,38 @@ def clean_edits(edits):
     clean['hidden'] = sorted({int(x) for x in edits.get('hidden', [])})
     clean['hiddenImages'] = sorted({int(x) for x in edits.get('hiddenImages', [])})
     clean['colors'] = {str(int(k)): int(v) & 0xFFFFFFFF for k, v in edits.get('colors', {}).items()}
+    # A reset sends {}. Distinguish it from a pre-layer tab saving an empty ink list.
+    if not edits or 'layers' in edits:
+        clean['assignments'] = {str(int(k)): v for k, v in edits.get('assignments', {}).items()}
+        clean['widths'] = {str(int(k)): float(v) for k, v in edits.get('widths', {}).items()}
+        if any(not valid_id(v) for v in clean['assignments'].values()):
+            raise ValueError
+        if any(not math.isfinite(w) or w <= 0 for w in clean['widths'].values()):
+            raise ValueError
+        clean['layers'] = {}
+        for key, name in edits.get('layers', {}).items():
+            if not valid_id(key) or not isinstance(name, str) or not 1 <= len(name.strip()) <= 64:
+                raise ValueError
+            clean['layers'][key] = name.strip()
     clean['ink'] = [clean_ink(i) for i in edits.get('ink', [])]
     ids = [i['id'] for i in clean['ink']]
-    if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-zA-Z0-9-]{1,80}', k) for k in ids):
+    if len(set(ids)) != len(ids) or any(not valid_id(k) for k in ids):
         raise ValueError
     return clean
 
 
+def valid_id(key):
+    return isinstance(key, str) and re.fullmatch(r'[a-zA-Z0-9-]{1,80}', key)
+
+
 def clean_ink(i):
     out = dict(i, id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
+    if 'layer' in i and not valid_id(i['layer']):
+        raise ValueError
+    if 'replaySource' in i and not valid_id(i['replaySource']):
+        raise ValueError
+    if 'replayOrder' in i and (type(i['replayOrder']) is not int or not 0 <= i['replayOrder'] < 2**53):
+        raise ValueError
     if 'q' in i:  # width factor per point from pen pressure, 128 = the stroke's width
         q = [int(v) for v in i['q']]
         if len(q) * 2 != len(out['p']) or any(not 0 <= v <= 255 for v in q):
@@ -37,7 +60,7 @@ def merge_edits(base, mine, theirs):
     """Three-way merge of edit states: what this save changed since base, applied on top of what's stored now.
     Where both sides moved or recoloured the same item, this save wins."""
     out = {}
-    for kind in ('strokes', 'images', 'colors'):
+    for kind in ('strokes', 'images', 'colors', 'layers', 'assignments', 'widths'):
         b, m = base.get(kind, {}), mine.get(kind, {})
         merged = dict(theirs.get(kind, {}))
         for k in b.keys() | m.keys():
@@ -46,7 +69,8 @@ def merge_edits(base, mine, theirs):
                     merged[k] = m[k]
                 else:
                     merged.pop(k, None)
-        out[kind] = merged
+        if kind in ('strokes', 'images', 'colors') or merged or kind in mine:
+            out[kind] = merged
     for kind in ('hidden', 'hiddenImages'):
         b, m, t = set(base.get(kind, [])), set(mine.get(kind, [])), set(theirs.get(kind, []))
         out[kind] = sorted((t | (m - b)) - (b - m))
@@ -93,6 +117,12 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 raise Conflict('replaced')
         current = read_edits(target)
         rev = current.pop('rev', 0)
+        # Older tabs know nothing about layers. An empty reset still clears them.
+        if 'layers' not in mine and 'layers' in current and 'ink' in mine:
+            groups = {i['id']: i['layer'] for i in current.get('ink', []) if 'layer' in i}
+            ink = [dict(i, layer=groups[i['id']]) if i['id'] in groups else i for i in mine['ink']]
+            mine = dict(mine, layers=current['layers'], assignments=current.get('assignments', {}),
+                        widths=current.get('widths', {}), ink=ink)
         mine = keep_pressure(mine, current)
         history = f'{target}/history'
         os.makedirs(history, exist_ok=True)

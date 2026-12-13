@@ -1,8 +1,10 @@
-import { $, view, canvas, ptrs, calm } from './boot.js';
+import { inkWidth, wholeStroke } from './tools.js';
+import { active, writable } from './layers.js';
+import { $, toast, view, canvas, ptrs, calm } from './boot.js';
 import { toWorld, dirty, stop, W, H, dpr, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
 import { isIdentity } from './persistence.js';
 import { invert, identity } from './document.js';
-import { record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection } from './editing.js';
+import { erasePath, record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection } from './editing.js';
 import { inTime, playing, pause, play } from './replay.js';
 import { goSection, togglePanel, panels, closePanels } from './panels.js';
 import { setDark, fullScreen, leaveToList } from './menu.js';
@@ -155,7 +157,6 @@ const insideSelection = (sx, sy) => {
   const [x, y] = toWorld(sx, sy), m = 8 / view.z;
   return x > view.selBox[0] - m && x < view.selBox[2] + m && y > view.selBox[1] - m && y < view.selBox[3] + m;
 };
-const inkWidth = () => view.tool === 'marker' ? Math.min(60, Math.max(7, 15 / view.z)) : Math.min(12, Math.max(1, 2.7 / view.z));
 const commitDrag = () => {
   const m = view.drag.m, list = view.selS.slice(), imgs = view.selI.slice();
   view.drag = null; $('box').classList.remove('busy');
@@ -164,27 +165,25 @@ const commitDrag = () => {
   run({ do: () => applyMatrix(list, imgs, m), undo: () => applyMatrix(list, imgs, inverse) });
   measureSelection(); dirty();
 };
-let penId = null, erased = [], eraserPoint = null;
+let penId = null, rub = null;
 function eraseAt(e) {
   const reports = e.getCoalescedEvents?.();
   for (const c of reports?.length ? reports : [e]) {
-    const [x, y] = toWorld(c.clientX, c.clientY), [ax, ay] = eraserPoint || [x, y];
-    const radius = 5 / view.z;
-    // Cover the gap when the eraser crosses a thin line between reports.
-    const steps = Math.max(1, Math.ceil(Math.hypot(x - ax, y - ay) / radius));
-    for (let i = 1; i <= steps; i++) {
-      const s = strokeAt(ax + (x - ax) * i / steps, ay + (y - ay) * i / steps, radius);
-      if (s >= 0) { erased.push(s); setHidden([s], [], true); }
-    }
-    eraserPoint = [x, y];
+    rub.path.push(toWorld(c.clientX, c.clientY));
+    rub.screen.push(c.clientX, c.clientY);
   }
+  $('rubPath').setAttribute('points', rub.screen.join(' '));
+}
+function cancelRub() {
+  rub = null;
+  $('rubPath').removeAttribute('points');
 }
 canvas.addEventListener('pointerdown', e => {
   // A palm may land either before or after the nib. Only the pen owns its gesture.
   if (penId !== null) return;
   if (view.editing && e.pointerType === 'pen') {
     penId = e.pointerId;
-    if (ptrs.size) { ptrs.clear(); clearOverlay(); view.drag = null; }
+    if (ptrs.size) { cancelRub(); ptrs.clear(); clearOverlay(); view.drag = null; }
     canvas.classList.remove('drag'); $('box').classList.remove('busy');
   }
   stop();
@@ -193,12 +192,17 @@ canvas.addEventListener('pointerdown', e => {
   if (e.pointerType === 'pen') view.stylusSeen = true;
   const fingerLooks = e.pointerType === 'touch' && view.stylusSeen && view.tool !== 'select';
   if (!view.editing || view.spaceHeld || e.button === 1 || fingerLooks) { gesture = 'view'; canvas.classList.add('drag'); return; }
-  if (ptrs.size > 1) { gesture = 'view'; clearOverlay(); view.drag = null; $('box').classList.remove('busy'); dirty(); return; }
-  if (e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32))) {
-    gesture = 'erase'; setSelection([], []); erased = []; eraserPoint = null; eraseAt(e); return;
+  if (ptrs.size > 1) { cancelRub(); gesture = 'view'; clearOverlay(); view.drag = null; $('box').classList.remove('busy'); dirty(); return; }
+  if (view.tool === 'eraser' || (e.pointerType === 'pen' && (e.button === 5 || (e.buttons & 32)))) {
+    gesture = 'erase'; setSelection([], []);
+    const hardware = view.tool !== 'eraser', diameter = hardware ? 10 : inkWidth('eraser');
+    rub = { path: [], screen: [], radius: diameter / (2 * view.z), whole: hardware || wholeStroke() };
+    $('rubPath').setAttribute('stroke-width', diameter);
+    eraseAt(e); return;
   }
   addMode = e.shiftKey;
   if (view.tool !== 'select') {
+    if (!writable(active)) { gesture = 'blocked'; return toast('Choose a visible, unlocked layer.'); }
     gesture = 'ink'; painted = 0;
     clearTimeout(redrawTimer);
     if (pendingInk && (view.tool === 'marker' || inkC.style.opacity !== '1')) draw();
@@ -207,7 +211,7 @@ canvas.addEventListener('pointerdown', e => {
     // Dark paper shows black ink as light grey and lightens colours a little, as the renderer does.
     const lift = v => Math.round(v + (255 - v) * .18), dark = view.dark && view.tool !== 'marker';
     const color = !dark ? `rgb(${r},${g},${b})` : (.3 * r + .59 * g + .11 * b) / 255 < .3 ? 'rgb(232,235,237)' : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
-    inkStyle = { key: crypto.randomUUID(), sent: 0, width: inkWidth(), color, argb: c };
+    inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
     if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
     inkC.style.opacity = view.tool === 'marker' ? .35 : 1;
     addSamples(e); return;
@@ -220,6 +224,7 @@ canvas.addEventListener('pointermove', e => {
   if (!p) { if (view.editing && view.tool === 'select') canvas.classList.toggle('over', insideSelection(e.clientX, e.clientY)); return; }
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   moved += Math.hypot(dx, dy);
+  if (gesture === 'blocked') return;
   if (gesture === 'erase') { eraseAt(e); return; }
   if (gesture === 'lasso') {
     if (Math.hypot(e.clientX - lasso[lasso.length - 2], e.clientY - lasso[lasso.length - 1]) > 5) { lasso.push(e.clientX, e.clientY); $('lassoPath').setAttribute('points', lasso.join(' ')); }
@@ -245,8 +250,11 @@ const release = e => {
   canvas.classList.remove('drag');
   const g = gesture; gesture = null;
   if (g === 'erase') {
-    const list = erased;
-    if (list.length) run({ do: () => setHidden(list, [], true), undo: () => setHidden(list, [], false) });
+    if (e.type === 'pointerup') {
+      eraseAt(e);
+      erasePath(rub.path, rub.radius, rub.whole);
+    }
+    cancelRub();
     return;
   }
   if (g === 'lasso') {
@@ -267,9 +275,9 @@ const release = e => {
     const began = metrics && performance.now();
     drawInk(true);
     tip.removeAttribute('stroke');
-    const { pts, q } = stroke.finish(), { width, argb, key } = inkStyle;
+    const { pts, q } = stroke.finish(), { width, argb, key, group } = inkStyle;
     stroke = inkStyle = null;
-    const s = appendStroke(pts, width, argb, 0, 0, q, key);
+    const s = appendStroke(pts, width, argb, 0, 0, q, { key, group });
     record({ do: () => setHidden([s], [], false), undo: () => { cancelInk(key); setHidden([s], [], true); } });
     pendingInk = true;
     if (argb >>> 24 < 255) dirty();
@@ -355,6 +363,7 @@ addEventListener('keydown', e => {
   else if (lower === 'e') setEditing(!view.editing);
   else if (lower === 'v' && view.editing) setTool('select');
   else if (lower === 'p' && view.editing) setTool('pen');
+  else if (lower === 'r' && view.editing) setTool('eraser');
   else if (lower === 'm' && view.editing) setTool('marker');
   else if ((k === 'Delete' || k === 'Backspace') && view.editing && view.selBox) removeSelection();
   else if (k === 'Escape') {

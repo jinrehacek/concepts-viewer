@@ -73,3 +73,23 @@ test('tip looks ahead only through consistent motion and ignores repeated report
   assert.equal(tip(8, -40, 52).clientY, -50);
   assert.equal(tip(8, -40, 56).clientY, -40);
 });
+
+import { splitCurve } from '../app/static/viewer/erase.js';
+
+test('a fast pass cuts between samples and interpolates pressure at both round ends', () => {
+  const line = [[0, 100], [0, 0], [.5, 1.5], 4];
+  const path = [[50, -100], [50, 100]];
+  assert.deepEqual(splitCurve(...line, path, 8), [
+    { p: [0, 0, 40, 0], q: [64, 115] }, { p: [60, 0, 100, 0], q: [141, 192] },
+  ]);
+  assert.deepEqual(splitCurve(...line, path, 8, true), []);
+  assert.equal(splitCurve(...line, [[50, 11]], 8), null);
+});
+
+test('overlapping passes, returns and dots', () => {
+  const pieces = splitCurve([0, 100], [0, 0], [1, 1], 2,
+    [[80, -10], [80, 20], [20, 20], [20, -10], [20, 0]], 4);
+  assert.deepEqual(pieces.map(p => p.p), [[0, 0, 15, 0], [25, 0, 75, 0], [85, 0, 100, 0]]);
+  assert.deepEqual(splitCurve([5], [2], [1], 2, [[0, 0], [10, 0]], 2), []);
+  assert.equal(splitCurve([5], [2], [1], 2, [[0, 0]], 2), null);
+});

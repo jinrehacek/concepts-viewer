@@ -89,3 +89,27 @@
   @media (prefers-reduced-motion: reduce) { #c, #toast { transition: none; } }
 
 [hidden] { display: none !important; }
+  #rubPath { stroke: var(--blue); opacity: .24; }
+  #rubModes, #sizeControl, .layerRow { display: flex; align-items: center; }
+  #sizeControl { gap: 6px; padding: 0 8px; height: 40px; }
+  #size { width: min(25vw, 130px); margin: 0; accent-color: var(--blue); }
+  #sizeValue { min-width: 62px; font-variant-numeric: tabular-nums; text-align: right; }
+  #layers { position: fixed; inset: auto auto calc(130px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
+    margin: 0; padding: 0; border: 0; border-radius: 14px; color: var(--ink); background: var(--surface);
+    width: min(360px, 96vw); max-height: 52vh; box-shadow: var(--shadow); }
+  .layerRow .row { flex: 1; min-width: 0; }
+  .layerRow .label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .layerRow .here, body:has(#layers:popover-open) #layersButton { color: var(--blue); }
+  .layerRow .only { min-width: 52px; }
+  #edit { overflow-x: auto; scrollbar-width: thin; }
+  #strip { width: max-content; flex-wrap: wrap; justify-content: center; }
+  @media (max-width: 470px) {
+    #edit { gap: 0; }
+    #edit .sep { display: none; }
+    #edit button { min-width: 34px; }
+    #edit .text { padding: 0 6px; }
+    #layers { bottom: calc(184px + env(safe-area-inset-bottom)); max-height: 45vh; }
+  }
+  .layerRow:has(button:nth-child(5)) { flex-wrap: wrap; }
+  .layerRow:has(button:nth-child(5)) .row { flex-basis: 100%; }
+  .layerRow:has(button:nth-child(5)) .only { flex: 1; white-space: nowrap; }

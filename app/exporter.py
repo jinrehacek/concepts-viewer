@@ -5,7 +5,7 @@ from array import array
 import pypdfium2 as pdfium
 from concepts import ConceptsError, decode, open_archive, read_member
 
-FORMAT = 6  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
+FORMAT = 7  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
 # PDF_MIN_PX..PDF_MAX_PX on the longest side. All of a note's pages share PDF_BUDGET_PX, which bounds GPU memory on
 # phones; over budget, every page shrinks alike, though never below PDF_FLOOR_PX or its canvas size.
 PDF_PX_PER_UNIT = 4
@@ -113,14 +113,14 @@ def write_assets(path, title, out, z, note):
             pdf_pages += 1
         for x, y in im['quad']:
             x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
-        images.append(dict(src=f'images/{name}', quad=[[round(v, 2) for v in p] for p in im['quad']], uv=im['uv'], t=(im['time'] or t0) - t0))
+        images.append(dict(layer=im['layer'], src=f'images/{name}', quad=[[round(v, 2) for v in p] for p in im['quad']], uv=im['uv'], t=(im['time'] or t0) - t0))
 
     blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts, scales))
     with open(f'{out}/notes.bin', 'wb') as f:
         f.write(blob)
     with open(f'{out}/notes.bin.gz', 'wb') as f:
         f.write(gzip.compress(blob, 6))
-    manifest = dict(format=FORMAT, id=ident, title=title, bg=bg, bounds=[x0, y0, x1, y1], images=images, t0=t0,
+    manifest = dict(format=FORMAT, layers=note.layers, id=ident, title=title, bg=bg, bounds=[x0, y0, x1, y1], images=images, t0=t0,
                     fingerprint=hashlib.sha256(read_member(z, 'tree.pack')).hexdigest(), modified=meta.get('modificationTime'),
                     stats=dict(strokes=len(note.strokes), points=len(pts) // 2, images=len(images),
                                skipped=note.skipped, pdfPages=pdf_pages, pdfMissing=note.pdf_missing, hiddenLayers=note.hidden_layers))

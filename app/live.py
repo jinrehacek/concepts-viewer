@@ -11,7 +11,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.server import ServerProtocol
 from websockets.sync.connection import Connection
 
-from edits import read_edits
+from edits import read_edits, valid_id
 from storage import edits_lock
 
 rooms = {}
@@ -42,6 +42,10 @@ def preview(raw, peer):
     if not isinstance(key, str) or len(key) > 80:
         raise ValueError
     message = dict(peer=peer, key=key)
+    if 'layer' in data:
+        if not valid_id(data['layer']):
+            raise ValueError
+        message['layer'] = data['layer']
     if data.get('cancel'):
         return dict(message, cancel=True)
     p, w, c = data['p'], data['w'], data['c']

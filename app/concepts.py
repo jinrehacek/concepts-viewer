@@ -89,7 +89,7 @@ def smooth(pts, amount):
 
 class Note:
     def __init__(self):
-        self.strokes, self.images = [], []
+        self.strokes, self.images, self.layers = [], [], []
         self.skipped = self.pdf_missing = self.hidden_layers = 0
 
     def add_stroke(self, d, parent, opacity):
@@ -225,16 +225,33 @@ def decode(z):
     except (ValueError, IndexError, TypeError, msgpack.UnpackException):
         raise ConceptsError('This .concepts file is damaged or uses a format this viewer doesn’t know yet.')
     note = Note()
-    for layer in layers:
+    pending, ids = [], set()
+    for index, layer in enumerate(layers):
         try:
             info, items = layer[1], layer[2]
-            if info[6] is False:
-                note.hidden_layers += 1
-                continue
+            uid, label, visible = info[1], info[2], info[6] is not False
             opacity = info[7] if isinstance(info[7], (int, float)) else 1
-            note.walk(items, affine(info[4]), opacity, names)
+            key = f'layer-{index}'
+            if isinstance(uid, ExtType) and uid.code == 5 and len(uid.data) == 16 and uuid_text(uid) not in ids:
+                key = uuid_text(uid)
+            ids.add(key)
+            name = label.strip() if isinstance(label, str) else ''
+            desc = dict(id=key, name=name or f'Layer {index + 1}', visible=visible,
+                        locked=info[5] is True, opacity=opacity)
+            note.layers.append(desc)
+            note.hidden_layers += int(not visible)
+            pending.append((desc, items, affine(info[4])))
         except (IndexError, TypeError):
             note.skipped += 1
+
+    # Format 6 numbered only visible content. Append hidden items so old edits
+    # keep their indices, while note.layers retains the file's stacking order.
+    for desc, items, matrix in sorted(pending, key=lambda entry: not entry[0]['visible']):
+        start, first_image = len(note.strokes), len(note.images)
+        note.walk(items, matrix, desc['opacity'], names)
+        desc.update(start=start, count=len(note.strokes) - start)
+        for im in note.images[first_image:]:
+            im['layer'] = desc['id']
     if not note.strokes and not note.images and not note.pdf_missing:
         raise ConceptsError('No strokes or images were found in this file.')
     return note
