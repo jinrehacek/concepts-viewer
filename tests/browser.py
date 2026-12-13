@@ -1,4 +1,5 @@
 """Exercise the real HTTP app and WebGL viewer against disposable data."""
+
 import io
 import os
 from PIL import Image
@@ -10,8 +11,10 @@ from playwright.sync_api import sync_playwright
 def pen(page, points):
     """Draw with a pressure-sensitive pen. Playwright's mouse has no pressure, so this goes through CDP."""
     cdp = page.context.new_cdp_session(page)
-    send = lambda kind, x, y, force, buttons=1: cdp.send('Input.dispatchMouseEvent', dict(
-        type=kind, x=x, y=y, button='left', buttons=buttons, clickCount=1, pointerType='pen', force=force))
+    send = lambda kind, x, y, force, buttons=1: cdp.send(
+        'Input.dispatchMouseEvent',
+        dict(type=kind, x=x, y=y, button='left', buttons=buttons, clickCount=1, pointerType='pen', force=force),
+    )
     x, y, force = points[0]
     send('mousePressed', x, y, force)
     for x, y, force in points[1:]:
@@ -70,7 +73,7 @@ def tablet_input(page, note, api, mode):
     page.click('[data-tool=marker]')
     page.click('.swatch >> nth=1')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        pen(page, [(300, 260, .2), (500, 260, .9)])
+        pen(page, [(300, 260, 0.2), (500, 260, 0.9)])
     ink = api.get(note + 'edits.json').json()['ink']
     assert any(i['c'] == 0x5A63EC7B and 'q' not in i for i in ink), ink
     page.click('[data-tool=pen]')
@@ -139,7 +142,7 @@ def pressure_curve(page, note, api, mode=None):
     if mode in (None, 'predict'):
         assert 348 < tip <= 358, tip
     else:
-        assert abs(tip - 348) < .001, tip
+        assert abs(tip - 348) < 0.001, tip
     ink = api.get(note + 'edits.json').json()['ink']
     assert len(ink) == 1 and len(ink[0]['p']) == 26 and len(set(ink[0]['q'])) > 5
     with page.expect_response(lambda r: r.request.method == 'PUT'):
@@ -192,7 +195,7 @@ def writing_tools(page, note, api):
     assert page.inner_text('#sizeValue') == '5.2 mm'
     page.locator('#size').fill('3.7')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        pen(page, [(350, 200, .2), (550, 200, .9)])
+        pen(page, [(350, 200, 0.2), (550, 200, 0.9)])
     state = api.get(note + 'edits.json').json()
     stroke = state['ink'][-1]
     assert stroke['w'] == 3.7 and state['layers'][stroke['layer']] == 'Practice'
@@ -205,12 +208,14 @@ def writing_tools(page, note, api):
     page.click('#layersButton')
     page.click('[data-tool=eraser]')
     page.click('#whole')
+
     # The first pass crosses hidden ink and a locked imported fragment.
     def sweep():
         page.mouse.move(500, 140)
         page.mouse.down()
         page.mouse.move(500, 580)
         page.mouse.up()
+
     sweep()
     assert page.evaluate('window.__viewer.state().ink') == 3
     page.click('#layersButton')
@@ -227,8 +232,7 @@ def imported_layers(page, note):
     page.evaluate('window.__viewer.jump(55, -70, 4)')
     page.click('#pick')
     page.click('#layersButton')
-    assert page.locator('#layerList .label').all_text_contents() == [
-        'Annotations', 'Layer 3', 'Writing', 'Draft']
+    assert page.locator('#layerList .label').all_text_contents() == ['Annotations', 'Layer 3', 'Writing', 'Draft']
     assert page.is_visible('[aria-label="Show Draft"]')
     assert page.is_visible('[aria-label="Unlock Draft"]')
     page.click('[aria-label="Hide Writing"]')
@@ -251,11 +255,19 @@ def imported_layers(page, note):
 
 def replay_cut(page, note, api):
     meta = api.get(note + 'notes.json').json()
-    ink = [dict(id=str(n), p=[0, y, 100, y], w=2, c=0xff000000, t=t)
-           for n, (y, t) in enumerate([(-40, 10), (-50, 10), (-60, 20)])]
-    result = api.put('/api/notes/' + meta['id'] + '/edits', data={'ink': ink}, headers={
-        'X-Concepts-Action': '1', 'X-Edits-Rev': '0',
-        'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])})
+    ink = [
+        dict(id=str(n), p=[0, y, 100, y], w=2, c=0xFF000000, t=t)
+        for n, (y, t) in enumerate([(-40, 10), (-50, 10), (-60, 20)])
+    ]
+    result = api.put(
+        '/api/notes/' + meta['id'] + '/edits',
+        data={'ink': ink},
+        headers={
+            'X-Concepts-Action': '1',
+            'X-Edits-Rev': '0',
+            'X-Concepts-Drawing': meta.get('generation', meta['fingerprint']),
+        },
+    )
     assert result.ok
     page.goto(note)
     page.wait_for_selector('#c.ready')
@@ -279,14 +291,18 @@ def replay_cut(page, note, api):
 
 def same_state(local, stored):
     """The viewer's snapshot and the saved file describe the same drawing."""
+
     def norm(s):
         out = {k: s.get(k, {}) for k in ('strokes', 'images', 'layers', 'assignments', 'widths')}
         out['colors'] = {k: v & 0xFFFFFFFF for k, v in s.get('colors', {}).items()}
         out['hidden'] = sorted(s.get('hidden', []))
         out['hiddenImages'] = sorted(s.get('hiddenImages', []))
-        out['ink'] = sorted((dict(i, c=i['c'] & 0xFFFFFFFF, p=[round(v, 2) for v in i['p']])
-                             for i in s.get('ink', [])), key=lambda i: i['id'])
+        out['ink'] = sorted(
+            (dict(i, c=i['c'] & 0xFFFFFFFF, p=[round(v, 2) for v in i['p']]) for i in s.get('ink', [])),
+            key=lambda i: i['id'],
+        )
         return out
+
     return norm(local) == norm(stored)
 
 
@@ -312,13 +328,15 @@ def remote_edits(browser, url, note, api):
             action()
         rev = response.value.json()['rev']
         b.wait_for_function(f'() => window.__viewer.rev() === {rev}')
-        assert b.evaluate("window.originalViewer === window.__viewer && !sessionStorage.getItem('concepts-rejoin')"), 'B reloaded'
+        assert b.evaluate("window.originalViewer === window.__viewer && !sessionStorage.getItem('concepts-rejoin')"), (
+            'B reloaded'
+        )
         assert same_state(b.evaluate('window.__viewer.edits()'), api.get(note + 'edits.json').json())
 
     assert pixel(b, 1000, 150) > 600 and pixel(b, 1000, 450) > 600
     with b.expect_response(lambda r: r.request.method == 'PUT'):
-        pen(b, [(300, 600, .5), (400, 600, .5)])
-    saved(lambda: pen(a, [(x, 150, .5) for x in range(900, 1101, 20)]))
+        pen(b, [(300, 600, 0.5), (400, 600, 0.5)])
+    saved(lambda: pen(a, [(x, 150, 0.5) for x in range(900, 1101, 20)]))
     a.click('[data-tool=select]')
     a.mouse.click(1000, 150)
     assert a.evaluate('window.__viewer.selected.strokes') == 1
@@ -331,10 +349,11 @@ def remote_edits(browser, url, note, api):
         a.mouse.down()
         a.mouse.move(1000, 450, steps=6)
         a.mouse.up()
+
     saved(drag)
     b.wait_for_timeout(100)
     assert pixel(b, 1000, 150) > 600, 'B still shows the stroke where it was'
-    assert pixel(b, 1000, 450) < 500, 'B doesn\'t show the stroke where it went'
+    assert pixel(b, 1000, 450) < 500, "B doesn't show the stroke where it went"
     saved(lambda: a.keyboard.press('Delete'))
     assert b.evaluate('window.__viewer.state().ink') == 1
     saved(lambda: a.keyboard.press('Control+z'))
@@ -360,16 +379,16 @@ def remote_edits(browser, url, note, api):
     assert len(ink) == 2 and all('replaySource' in i for i in ink), ink
     # Recolouring the lower of two crossing strokes keeps it underneath on B too.
     with b.expect_response(lambda r: r.request.method == 'PUT') as response:
-        pen(b, [(x, 300, .5) for x in range(300, 401, 20)])
-    a.wait_for_function(f"() => window.__viewer.rev() >= {response.value.json()['rev']}")
+        pen(b, [(x, 300, 0.5) for x in range(300, 401, 20)])
+    a.wait_for_function(f'() => window.__viewer.rev() >= {response.value.json()["rev"]}')
     a.click('[data-tool=pen]')
-    saved(lambda: pen(a, [(350, y, .5) for y in range(250, 351, 20)]))
+    saved(lambda: pen(a, [(350, y, 0.5) for y in range(250, 351, 20)]))
     a.click('[data-tool=select]')
     a.mouse.click(310, 300)
     assert a.evaluate('window.__viewer.selected.strokes') == 1
     saved(lambda: a.click('.swatch >> nth=2'))
     b.wait_for_timeout(100)
-    assert pixel(a, 350, 300) < 150, 'A\'s later stroke should cover the crossing'
+    assert pixel(a, 350, 300) < 150, "A's later stroke should cover the crossing"
     assert pixel(b, 350, 300) < 150, 'B drew the recoloured stroke on top'
 
     # Following: B fits A's view, and leaves when it moves on its own.
@@ -380,8 +399,8 @@ def remote_edits(browser, url, note, api):
     b.wait_for_function('() => Math.abs(__viewer.view.cx - 300) < 1 && Math.abs(__viewer.view.z - 6) < .01')
     assert b.evaluate("document.querySelector('#edit .people').classList.contains('on')")
     # B keeps up while A pans, not only once A stops.
-    a.evaluate('''() => { window.panning = true; let n = 0; const t = setInterval(() => {
-        __viewer.jump(300 + 4 * ++n, 200, 6); if (n === 100) { clearInterval(t); window.panning = false; } }, 16); }''')
+    a.evaluate("""() => { window.panning = true; let n = 0; const t = setInterval(() => {
+        __viewer.jump(300 + 4 * ++n, 200, 6); if (n === 100) { clearInterval(t); window.panning = false; } }, 16); }""")
     b.wait_for_function('() => __viewer.view.cx > 340')
     assert a.evaluate('window.panning'), 'B only moved once A stopped panning'
     a.wait_for_function('() => !window.panning')
@@ -424,7 +443,7 @@ def exercise(browser, url):
         page.click('[data-tool=pen]')
     a, b = pages
     for page in pages:
-        page.evaluate("window.originalViewer = window.__viewer")
+        page.evaluate('window.originalViewer = window.__viewer')
     # Keep B's pen down across A's save. A sees ink before B sends any PUT.
     b.mouse.move(350, 300)
     b.mouse.down()
@@ -434,7 +453,7 @@ def exercise(browser, url):
     assert a.evaluate('__viewer.state().ink') == 0
     assert api.get(note + 'edits.json').json() == {}
     with a.expect_response(lambda r: r.request.method == 'PUT') as response:
-        pen(a, [(350 + 10 * k, 240 + 8 * k, .1 + .05 * k) for k in range(18)])
+        pen(a, [(350 + 10 * k, 240 + 8 * k, 0.1 + 0.05 * k) for k in range(18)])
     assert response.value.ok
     b.wait_for_function("() => document.querySelector('#over g polyline')?.points.length > 3")
     assert b.evaluate('__viewer.state().ink') == 0
@@ -442,16 +461,18 @@ def exercise(browser, url):
         b.mouse.up()
     assert response.value.json()['merged']
     for page in pages:
-        page.wait_for_function("() => window.__viewer?.state().ink === 2 && !document.querySelector('#over g polyline')")
+        page.wait_for_function(
+            "() => window.__viewer?.state().ink === 2 && !document.querySelector('#over g polyline')"
+        )
         assert page.evaluate('window.originalViewer === window.__viewer')
     # Receiving a peer's stroke must leave local undo targeting our own stroke.
     with a.expect_response(lambda r: r.request.method == 'PUT'):
         a.keyboard.press('Control+z')
-    b.wait_for_function("() => window.__viewer?.state().ink === 1")
+    b.wait_for_function('() => window.__viewer?.state().ink === 1')
     assert 'q' not in api.get(note + 'edits.json').json()['ink'][0]
     with a.expect_response(lambda r: r.request.method == 'PUT'):
         a.keyboard.press('Control+Shift+z')
-    b.wait_for_function("() => window.__viewer?.state().ink === 2")
+    b.wait_for_function('() => window.__viewer?.state().ink === 2')
     ink = api.get(note + 'edits.json').json()['ink']
     assert len(ink) == 2
     # Only the pen varies in width. Constant widths need no pressure array.
@@ -464,14 +485,20 @@ def exercise(browser, url):
     a.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}))")
     state = api.get(note + 'edits.json').json()
     meta = api.get(note + 'notes.json').json()
-    extra = dict(id='extra', p=[1, 2, 3, 4], w=1, c=0xff000000, layer='pencil', custom={'n': 7})
+    extra = dict(id='extra', p=[1, 2, 3, 4], w=1, c=0xFF000000, layer='pencil', custom={'n': 7})
     state['ink'].append(extra)
-    response = api.put('/api/notes/' + meta['id'] + '/edits', data=state, headers={
-        'X-Concepts-Action': '1', 'X-Edits-Rev': str(state['rev']),
-        'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])})
+    response = api.put(
+        '/api/notes/' + meta['id'] + '/edits',
+        data=state,
+        headers={
+            'X-Concepts-Action': '1',
+            'X-Edits-Rev': str(state['rev']),
+            'X-Concepts-Drawing': meta.get('generation', meta['fingerprint']),
+        },
+    )
     assert response.ok
     a.evaluate("window.keep = window.__viewer; dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
-    a.wait_for_function("() => window.__viewer?.state().ink === 3")
+    a.wait_for_function('() => window.__viewer?.state().ink === 3')
     assert a.evaluate("window.keep === window.__viewer && !sessionStorage.getItem('concepts-rejoin')"), 'A reloaded'
     a.keyboard.press('e')
     a.keyboard.press('p')
@@ -505,13 +532,16 @@ def exercise(browser, url):
     replay_cut(page, upload(11), api)
     remote_edits(browser, url, upload(12), api)
     assert not errors, errors
-    print('Browser passed: two editors, remote edits in place, following, replacement, archive, tablet input and eraser undo.')
+    print(
+        'Browser passed: two editors, remote edits in place, following, replacement, archive, tablet input and eraser undo.'
+    )
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     os.environ.update(DATA_DIR=tmp, SHOW_PALETTE='0')
     import server
     from test_viewer import drawing
+
     server.initialize()
     server.Handler.log_message = lambda *args: None
     with server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler) as http:

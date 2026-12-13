@@ -1,4 +1,5 @@
 """On-disk notes, library layout, replacement and recovery."""
+
 import json, os, re, shutil, tempfile, threading, traceback, uuid, zipfile
 
 import exporter
@@ -36,8 +37,7 @@ def resources(folder):
     # Repacking a ZIP does not change a drawing. Replacing an embedded
     # image can leave tree.pack unchanged.
     with zipfile.ZipFile(f'{folder}/source.concepts') as archive:
-        return {i.filename: (i.CRC, i.file_size) for i in archive.infolist()
-                if i.filename.startswith('resources/')}
+        return {i.filename: (i.CRC, i.file_size) for i in archive.infolist() if i.filename.startswith('resources/')}
 
 
 def write_json(path, obj):
@@ -58,9 +58,11 @@ def install(ident, built):
             old_meta = json.load(f)
         with open(f'{built}/notes.json') as f:
             meta = json.load(f)
-        same = (old_meta.get('fingerprint') == meta['fingerprint']
-                and os.path.isfile(f'{target}/source.concepts')
-                and resources(target) == resources(built))
+        same = (
+            old_meta.get('fingerprint') == meta['fingerprint']
+            and os.path.isfile(f'{target}/source.concepts')
+            and resources(target) == resources(built)
+        )
         if same:
             for name in ('edits.json', 'history'):
                 path = f'{target}/{name}'
@@ -75,8 +77,7 @@ def install(ident, built):
         if old_meta.get('renamed'):
             meta.update(title=old_meta['title'], renamed=True)
         # A -> B -> A still starts a fresh edit history.
-        meta['generation'] = (old_meta.get('generation', old_meta.get('fingerprint'))
-                              if same else str(uuid.uuid4()))
+        meta['generation'] = old_meta.get('generation', old_meta.get('fingerprint')) if same else str(uuid.uuid4())
         write_json(f'{built}/notes.json', meta)
 
         # Keep the previous directory outside request cleanup until the swap commits.
@@ -169,7 +170,9 @@ def clean_library(lib):
         if not re.fullmatch(r'[0-9a-z]{1,24}', str(fid)):
             raise ValueError
         notes = [str(n) for n in f.get('notes', [])[:5000] if re.fullmatch(ID, str(n))]
-        folders[str(fid)] = dict(name=' '.join(str(f.get('name', '')).split())[:80] or 'Folder', open=bool(f.get('open', True)), notes=notes)
+        folders[str(fid)] = dict(
+            name=' '.join(str(f.get('name', '')).split())[:80] or 'Folder', open=bool(f.get('open', True)), notes=notes
+        )
     order = []
     for e in lib.get('order', [])[:5000]:
         e = str(e)

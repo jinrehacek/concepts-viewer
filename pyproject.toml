@@ -19,3 +19,13 @@ dev = [
 
 [tool.uv]
 package = false
+
+[tool.ruff]
+line-length = 120
+src = ["app", "tests"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
