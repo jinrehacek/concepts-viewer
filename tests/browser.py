@@ -1,8 +1,150 @@
 """Exercise the real HTTP app and WebGL viewer against disposable data."""
+import io
 import os
+from PIL import Image
 import tempfile
 import threading
 from playwright.sync_api import sync_playwright
+
+
+def pen(page, points):
+    """Draw with a pressure-sensitive pen. Playwright's mouse has no pressure, so this goes through CDP."""
+    cdp = page.context.new_cdp_session(page)
+    send = lambda kind, x, y, force, buttons=1: cdp.send('Input.dispatchMouseEvent', dict(
+        type=kind, x=x, y=y, button='left', buttons=buttons, clickCount=1, pointerType='pen', force=force))
+    x, y, force = points[0]
+    send('mousePressed', x, y, force)
+    for x, y, force in points[1:]:
+        send('mouseMoved', x, y, force)
+    send('mouseReleased', x, y, 0, 0)
+    cdp.detach()
+
+
+def tablet_input(page, note, api, mode):
+    page.goto(note + '?ink=' + mode)
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+    page.evaluate("""() => {
+      const canvas = document.querySelector('#c');
+      window.report = (type, x, y, id = 31, buttons = 1, bundle = []) => {
+        const init = {pointerType: id === 31 ? 'pen' : 'touch', pointerId: id,
+                      clientX: x, clientY: y, pressure: 0, buttons, button: buttons === 32 ? 5 : 0};
+        const event = new PointerEvent(type, init);
+        if (bundle.length) event.getCoalescedEvents = () =>
+          bundle.map(clientX => new PointerEvent(type, {...init, clientX}));
+        canvas.dispatchEvent(event);
+      };
+      report('pointerdown', 320, 220, 32);
+      report('pointerdown', 300, 180);
+      report('pointerrawupdate', 320, 180);
+      window.firstTip = document.querySelector('#over line').getAttribute('x2');
+      report('pointerdown', 380, 240, 33);
+      report('pointermove', 500, 180, 31, 1, [340, 380, 420, 460, 500]);
+      report('pointerrawupdate', 540, 180);
+      report('pointerup', 380, 240, 33, 0);
+    }""")
+    assert page.evaluate('window.firstTip') == ('320' if mode == 'raw' else None)
+    assert float(page.locator('#over line').get_attribute('x2')) == (540 if mode == 'raw' else 500)
+    page.wait_for_function("""() => {
+      const c = document.querySelector('#inkC');
+      return c.getContext('2d').getImageData(370, 180, 1, 1).data[3] > 0;
+    }""")
+    # The preview must reach the newest coalesced report before the pen lifts.
+    tip = Image.open(io.BytesIO(page.screenshot(clip=dict(x=539 if mode == 'raw' else 499, y=179, width=2, height=2))))
+    assert min(sum(rgb[:3]) for rgb in tip.get_flattened_data()) < 220, 'ink trails the pen'
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.evaluate("report('pointerup', 500, 180, 31, 0)")
+    page.wait_for_function("() => document.querySelector('#inkHud')?.textContent.includes('pen up ')")
+    assert 'raw 2 ·' in page.locator('#inkHud').inner_text()
+    # The WebGL board takes over after the pause.
+    page.wait_for_function("""() => !document.querySelector('#over line').hasAttribute('stroke') &&
+        document.querySelector('#inkC').getContext('2d').getImageData(370, 180, 1, 1).data[3] === 0""")
+    ink = api.get(note + 'edits.json').json()['ink']
+    assert len(ink) == 1 and len(ink[0]['p']) == 12 and 'q' not in ink, ink
+    if mode == 'raw':
+        with page.expect_response(lambda r: r.request.method == 'PUT'):
+            page.click('#undo')
+        return ink[0]['p']
+    saved_points = ink[0]['p']
+    page.click('[data-tool=marker]')
+    page.click('.swatch >> nth=1')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        pen(page, [(300, 260, .2), (500, 260, .9)])
+    ink = api.get(note + 'edits.json').json()['ink']
+    assert any(i['c'] == 0x5A63EC7B and 'q' not in i for i in ink), ink
+    page.click('[data-tool=pen]')
+    assert page.locator('.swatch.on').get_attribute('aria-label') == 'Black'
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.evaluate("""() => {
+          report('pointerdown', 400, 150, 31, 32);
+          report('pointermove', 400, 290, 31, 32);
+          report('pointerup', 400, 290, 31, 0);
+        }""")
+    assert not api.get(note + 'edits.json').json()['ink']
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    assert api.get(note + 'edits.json').json()['ink'] == ink
+    # A second stroke must leave the first visible without a full-board redraw.
+    page.evaluate("""() => {
+      for (const y of [300, 330]) {
+        report('pointerdown', 320, y);
+        report('pointermove', 430, y);
+        report('pointerup', 430, y, 31, 0);
+      }
+      const ctx = document.querySelector('#inkC').getContext('2d');
+      for (const y of [300, 330]) {
+        if (!ctx.getImageData(360, y, 1, 1).data[3]) throw Error('missing stroke during burst');
+      }
+    }""")
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.keyboard.press('Control+z')
+    assert len(api.get(note + 'edits.json').json()['ink']) == 3
+    return saved_points
+
+
+def pressure_curve(page, note, api, mode=None):
+    page.goto(note + ('?ink=' + mode if mode else ''))
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        tip = page.evaluate("""() => {
+          const canvas = document.querySelector('#c'), start = performance.now() - 48;
+          const send = (type, i) => {
+            const event = new PointerEvent(type, {
+              pointerType: 'pen', pointerId: 55, buttons: type === 'pointerup' ? 0 : 1,
+              clientX: 300 + 4*i, clientY: 240 + Math.min(i, 12-i)**2, pressure: .1 + .06*i,
+            });
+            Object.defineProperty(event, 'timeStamp', {value: start + 4*i});
+            canvas.dispatchEvent(event);
+          };
+          send('pointerdown', 0);
+          for (let i = 1; i <= 12; i++) {
+            send('pointerrawupdate', i);
+            send('pointermove', i);
+          }
+          const end = +document.querySelector('#over line').getAttribute('x2');
+          send('pointerup', 12);
+          return end;
+        }""")
+    sizes = page.evaluate("""() => ['c', 'inkC'].map(id => {
+        const c = document.getElementById(id);
+        return [c.width, c.height];
+    })""")
+    assert sizes[0] == [2303, 1194], sizes
+    assert sizes[1] == ([1316, 682] if mode is None else sizes[0]), sizes
+    if mode is None:
+        assert not page.locator('#inkHud').count()
+    if mode in (None, 'predict'):
+        assert 348 < tip <= 358, tip
+    else:
+        assert abs(tip - 348) < .001, tip
+    ink = api.get(note + 'edits.json').json()['ink']
+    assert len(ink) == 1 and len(ink[0]['p']) == 26 and len(set(ink[0]['q'])) > 5
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    return ink[0]['p'], ink[0]['q'], ink[0]['w']
 
 
 def exercise(browser, url):
@@ -32,12 +174,22 @@ def exercise(browser, url):
         page.click('[data-tool=pen]')
     for i, page in enumerate(pages):
         with page.expect_response(lambda r: r.request.method == 'PUT') as response:
-            page.mouse.move(350, 240 + 60 * i)
-            page.mouse.down()
-            page.mouse.move(520, 380, steps=8)
-            page.mouse.up()
+            if i == 0:
+                pen(page, [(350 + 10 * k, 240 + 8 * k, .1 + .05 * k) for k in range(18)])
+            else:
+                page.mouse.move(350, 240 + 60 * i)
+                page.mouse.down()
+                page.mouse.move(520, 380, steps=8)
+                page.mouse.up()
         assert response.value.ok, response.value.text()
-    assert len(api.get(note + 'edits.json').json()['ink']) == 2
+    ink = api.get(note + 'edits.json').json()['ink']
+    assert len(ink) == 2
+    # Only the pen varies in width. Constant widths need no pressure array.
+    widths = [i['q'] for i in ink if 'q' in i]
+    assert len(widths) == 1 and 15 < widths[0][-1] - widths[0][0] <= 26, widths
+    pages[0].reload()
+    pages[0].wait_for_selector('#c.ready')
+    assert pages[0].evaluate('window.__viewer.state().ink') == 2
     assert upload(20) == note
     assert api.get(note + 'edits.json').json() == {}
     page = pages[0]
@@ -50,8 +202,14 @@ def exercise(browser, url):
     assert page.evaluate('window.__viewer.state().ink') == 2
     page.keyboard.press('e')
     assert not page.is_visible('#pick') and not page.is_visible('#edit')
+    tablet = browser.new_page(base_url=url, viewport=dict(width=1316, height=682), device_scale_factor=1.75)
+    curves = [pressure_curve(tablet, note, api, mode) for mode in ('debug', 'raw', 'predict')]
+    assert curves[0] == curves[1] == curves[2] == pressure_curve(tablet, note, api)
+    tablet.close()
+    raw_points = tablet_input(page, note, api, 'raw')
+    assert tablet_input(page, note, api, 'debug') == raw_points
     assert not errors, errors
-    print('Browser passed: two editors, replacement, archive and read-only replay.')
+    print('Browser passed: two editors, replacement, archive, tablet input and eraser undo.')
 
 
 with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:

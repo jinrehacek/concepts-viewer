@@ -1,5 +1,5 @@
 import { manifest, view, edits, toast, archived } from './boot.js';
-import { N0, strokeCount, hidden, offsets, inkIds, P, counts, widths, colors, straight, STRAIGHT, WASH, times, cum, recolored } from './document.js';
+import { N0, strokeCount, hidden, offsets, inkIds, P, Q, counts, widths, colors, straight, STRAIGHT, WASH, times, cum, recolored } from './document.js';
 import { hiddenImages } from './images.js';
 import { createSaveQueue } from './queue.js';
 
@@ -15,8 +15,10 @@ const snapshot = () => {
   const ink = [];
   for (let s = N0; s < strokeCount(); s++) {
     if (hidden.has(s)) continue;
-    const o = offsets[s];
-    ink.push({ id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] });
+    const o = offsets[s], q = Array.from(Q.subarray(o, o + counts[s]));
+    const stroke = { id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] };
+    if (q.some(v => v !== 128)) stroke.q = q;
+    ink.push(stroke);
   }
   return { strokes: pack(cum.strokes), images: pack(cum.images), hidden: [...hidden].filter(s => s < N0), hiddenImages: [...hiddenImages],
     colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])), ink };

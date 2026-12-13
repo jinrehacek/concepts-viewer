@@ -1,4 +1,4 @@
-import './pointers.js';
+import { boardDrawn } from './pointers.js';
 import { onDraw, resize, fitView, draw, W, H, dpr, stop, dirty } from './camera.js';
 import { drawMiniView } from './minimap.js';
 import { queueHash, readHash } from './menu.js';
@@ -11,7 +11,7 @@ import { snapshot, REJOIN } from './persistence.js';
 import { cursor } from './replay.js';
 import { setEditing } from './editing.js';
 
-onDraw(() => { drawMiniView(); queueHash(); });
+onDraw(() => { boardDrawn(); drawMiniView(); queueHash(); });
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); fail('Graphics were reset. Reloading…'); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 
@@ -36,3 +36,8 @@ const { skipped, pdfMissing = 0, hiddenLayers } = manifest.stats, missing = skip
 if (rejoin && rejoin.id === manifest.id) toast('Someone else edited this note at the same time. Both sets of changes are saved.', 6000);
 else if (missing) toast(`${missing} item${missing > 1 ? 's' : ''} from this file can’t be shown yet`);
 else if (hiddenLayers) toast(`${hiddenLayers} hidden layer${hiddenLayers > 1 ? 's' : ''} left out`);
+
+if (new URLSearchParams(location.search).get('ink') === 'bench') {
+  const { runInkBench } = await import('./ink-bench.js');
+  if (!view.editing) runInkBench(dpr);
+}

@@ -10,7 +10,8 @@
 </head>
 <body>
 <canvas id="c" tabindex="0" role="img" aria-label="Handwritten notes. Drag to move, pinch or scroll to zoom."></canvas>
-<svg id="over" aria-hidden="true"><polygon id="lassoPath" points=""/><polyline id="inkPath" points=""/></svg>
+<canvas id="inkC" aria-hidden="true"></canvas>
+<svg id="over" aria-hidden="true"><polygon id="lassoPath" points=""/></svg>
 <div id="box" aria-hidden="true"><div class="handle" id="hScale" title="Resize"></div><div class="handle" id="hTurn" title="Rotate"></div></div>
 <div id="status" role="status">Loading notes…</div>
 <div id="toast" role="status" aria-live="polite"></div>

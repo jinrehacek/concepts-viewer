@@ -53,7 +53,8 @@ const addRecord = (pts, width, color, flags, dash, t, scale, id = crypto.randomU
   offsets.push(addPoints(pts, scale)); counts.push(pts.length / 2); widths.push(width); colors.push(color); straight.push(+flags); dashes.push(dash); times.push(t);
   return strokeCount() - 1;
 };
-for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, null, i.id);
+// q is the width factor per point (128 = the stroke's width). Ink saved before pens had pressure has none.
+for (const i of edits.ink || []) addRecord(i.p, i.w, i.c, (i.s ? STRAIGHT : 0) | (i.h ? WASH : 0), 0, i.t, i.q || null, i.id);
 
 // ---- Ranks and colours
 const lastWrite = () => times.reduce((a, b) => Math.max(a, b), 0);

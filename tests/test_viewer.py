@@ -144,6 +144,27 @@ class Notes(unittest.TestCase):
         with self.assertRaises(edits.Conflict):
             self.save(ink('a'), 0)
 
+    def test_pressure_round_trip(self):
+        pressed = edits.clean_edits({'ink': [dict(id='a', p=[0, 0, 1, 1], w=1, c=0, q=[60, 170])]})
+        self.save(pressed, 0)
+        self.assertEqual(edits.read_edits(self.target)['ink'][0]['q'], [60, 170])
+        self.assertNotIn('q', ink('a')['ink'][0])
+        for bad in ([60], [60, 256], [-1, 0]):
+            with self.assertRaises(ValueError):
+                edits.clean_edits({'ink': [dict(id='a', p=[0, 0, 1, 1], w=1, c=0, q=bad)]})
+
+    def test_old_tab_keeps_pressure(self):
+        pressed = edits.clean_edits({'ink': [dict(id='a', p=[0, 0, 1, 1], w=1, c=0, q=[60, 170])]})
+        rev, _ = self.save(pressed, 0)
+        moved = edits.clean_edits({'ink': [dict(id='a', p=[5, 5, 6, 6], w=1, c=0), dict(id='b', p=[0, 0], w=1, c=0)]})
+        self.save(moved, rev)
+        stored = {i['id']: i for i in edits.read_edits(self.target)['ink']}
+        self.assertEqual(stored['a']['p'], [5, 5, 6, 6])
+        self.assertEqual(stored['a']['q'], [60, 170])
+        self.assertNotIn('q', stored['b'])
+        self.save(edits.clean_edits({'ink': [dict(id='a', p=[1, 1, 2, 2], w=1, c=0)]}), 0)  # and through a merge
+        self.assertEqual(edits.read_edits(self.target)['ink'][0]['q'], [60, 170])
+
     def test_legacy_ink(self):
         storage.write_json(self.target / 'edits.json', {'ink': [dict(p=[1, 2], c=0, w=1)]})
         self.assertEqual(edits.read_edits(self.target)['ink'][0]['id'], 'legacy-0')

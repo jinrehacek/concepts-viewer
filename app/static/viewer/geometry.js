@@ -62,7 +62,10 @@ const emitLite = s => {
 };
 const boxes = [];
 const measureStroke = s => {
-  const r = widths[s] / 2 * PRESSURE_ROOM;
+  // Ink drawn here can be wider than PRESSURE_ROOM where the pen pressed hard.
+  let room = PRESSURE_ROOM * 128;
+  for (let i = offsets[s], e = i + counts[s]; i < e; i++) room = Math.max(room, Q[i]);
+  const r = widths[s] / 2 * room / 128;
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
   for (let i = offsets[s], e = i + counts[s]; i < e; i++) { const x = P[2 * i], y = P[2 * i + 1]; a = Math.min(a, x - r); b = Math.min(b, y - r); c = Math.max(c, x + r); d = Math.max(d, y + r); }
   boxes[4 * s] = a; boxes[4 * s + 1] = b; boxes[4 * s + 2] = c; boxes[4 * s + 3] = d;
