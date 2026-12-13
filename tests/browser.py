@@ -29,7 +29,7 @@ def tablet_input(page, note, api, mode):
       const canvas = document.querySelector('#c');
       window.report = (type, x, y, id = 31, buttons = 1, bundle = []) => {
         const init = {pointerType: id === 31 ? 'pen' : 'touch', pointerId: id,
-                      clientX: x, clientY: y, pressure: 0, buttons, button: buttons === 32 ? 5 : 0};
+                      clientX: x, clientY: y, pressure: 0, buttons, button: buttons & 32 ? 5 : buttons & 2 ? 2 : 0};
         const event = new PointerEvent(type, init);
         if (bundle.length) event.getCoalescedEvents = () =>
           bundle.map(clientX => new PointerEvent(type, {...init, clientX}));
@@ -81,7 +81,9 @@ def tablet_input(page, note, api, mode):
           report('pointermove', 400, 290, 31, 32);
           report('pointerup', 400, 290, 31, 0);
         }""")
-    assert not api.get(note + 'edits.json').json()['ink']
+    # The eraser end cuts through both strokes and leaves the ends on either side.
+    pieces = api.get(note + 'edits.json').json()['ink']
+    assert len(pieces) == 4 and all(i['s'] for i in pieces) and not {i['id'] for i in ink} & {i['id'] for i in pieces}, pieces
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
     assert api.get(note + 'edits.json').json()['ink'] == ink
@@ -100,6 +102,20 @@ def tablet_input(page, note, api, mode):
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.keyboard.press('Control+z')
     assert len(api.get(note + 'edits.json').json()['ink']) == 3
+    # Holding the side button mid-stroke erases, and letting go writes again.
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.evaluate("""() => {
+          report('pointerdown', 320, 400);
+          report('pointermove', 420, 400);
+          report('pointermove', 420, 380, 31, 3);
+          report('pointermove', 380, 410, 31, 3);
+          report('pointermove', 340, 440, 31, 1);
+          report('pointermove', 420, 440, 31, 1);
+          report('pointerup', 420, 440, 31, 0);
+        }""")
+    page.wait_for_function("() => window.__viewer.state().ink === 5")
+    after = api.get(note + 'edits.json').json()['ink']
+    assert len(after) == 5 and sum(i['s'] for i in after) == 1, after
     return saved_points
 
 
@@ -166,7 +182,8 @@ def writing_tools(page, note, api):
     page.click('#pick')
     page.mouse.click(640, 360)
     assert page.inner_text('#sizeValue') == '4.6 mm'
-    page.click('#layersButton')
+    page.click('#toLayer')
+    assert page.inner_text('#layers .phead span') == 'Move 1 stroke to…'
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('[aria-label="Move to Layer 1"]')
     page.click('[data-tool=eraser]')
@@ -191,14 +208,40 @@ def writing_tools(page, note, api):
     page.click('[data-tool=pen]')
     assert page.inner_text('#sizeValue') == '5.2 mm'
     page.locator('#size').fill('3.7')
+    # Save the width, wander off, and come back with one tap.
+    page.click('#keepWidth')
+    assert page.locator('#presets').inner_text().split() == ['1.5', '3.0', '3.7', '5.2']
+    page.click('#presets >> text=1.5')
+    assert page.inner_text('#sizeValue') == '1.5 mm'
+    page.click('#presets >> text=3.7')
+    page.click('#wheelButton')
+    page.fill('#hex', '#ff8800')
+    page.press('#hex', 'Enter')
+    page.click('#keepColor')
+    page.evaluate("document.getElementById('colors').hidePopover()")
+    assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
+    page.click('#smooth')
+    assert page.get_attribute('#smooth', 'aria-pressed') == 'true'
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         pen(page, [(350, 200, .2), (550, 200, .9)])
     state = api.get(note + 'edits.json').json()
     stroke = state['ink'][-1]
     assert stroke['w'] == 3.7 and state['layers'][stroke['layer']] == 'Practice'
+    assert stroke['c'] == 0xFF0088FF, hex(stroke['c'])
     page.reload()
     page.wait_for_selector('#c.ready')
     page.click('#pick')
+    page.click('[data-tool=pen]')
+    assert page.inner_text('.preset.on') == '3.7' and page.get_attribute('#smooth', 'aria-pressed') == 'true'
+    assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
+    # The left of the hue ring is cyan, at the saved colour's full shade.
+    page.click('#wheelButton')
+    box = page.locator('#wheel').bounding_box()
+    page.mouse.click(box['x'] + 13, box['y'] + box['height'] / 2)
+    page.evaluate("document.getElementById('colors').hidePopover()")
+    style = page.get_attribute('#wheelButton', 'style')
+    assert style.replace(' ', '') == '--now:rgb(0,255,255);', style
+    assert 'on' in page.get_attribute('#wheelButton', 'class').split()
     page.click('#layersButton')
     page.click('[aria-label="Hide Practice"]')
     assert page.is_visible('[aria-label="Unlock Layer 1"]')

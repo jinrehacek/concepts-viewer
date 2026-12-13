@@ -25,12 +25,15 @@ SOFTWARE.
 */
 // Store the same width factors as imported strokes. 128 means nominal width.
 const SETTINGS = { streamline: .3, thinning: .12 };
+// The smoothing toggle. The line trails the pen further, which irons out hand shake.
+const SMOOTH = .72;
 
 // Append once per report. The preview and the saved stroke share these arrays.
 function startStroke({ streamline, thinning } = SETTINGS) {
   const pts = [], q = [];
   const t = .15 + (1 - streamline) * .85;
   let lastX, lastY, pressure = .5;
+  const factor = () => Math.round(128 * (1 + thinning * (2 * pressure - 1)));
   function add(x, y, p) {
     if (x === lastX && y === lastY) return;
     lastX = x; lastY = y;
@@ -41,9 +44,16 @@ function startStroke({ streamline, thinning } = SETTINGS) {
       y = pts[n - 1] + (y - pts[n - 1]) * t;
     }
     pts.push(x, y);
-    q.push(Math.round(128 * (1 + thinning * (2 * pressure - 1))));
+    q.push(factor());
   }
   function finish() {
+    // A heavily smoothed line lags behind the pen. Let it glide in instead of jumping to the last report.
+    for (let k = 0; streamline > SETTINGS.streamline && k < 12 && pts.length > 2; k++) {
+      const x = pts.at(-2), y = pts.at(-1);
+      if (Math.hypot(lastX - x, lastY - y) < .05) break;
+      pts.push(x + (lastX - x) * t, y + (lastY - y) * t);
+      q.push(factor());
+    }
     // End at contact, without appending a tapered tail.
     if (pts.length) { pts[pts.length - 2] = lastX; pts[pts.length - 1] = lastY; }
     return { pts, q };
@@ -51,7 +61,7 @@ function startStroke({ streamline, thinning } = SETTINGS) {
   return { pts, q, add, finish };
 }
 
-export { startStroke, SETTINGS };
+export { startStroke, SETTINGS, SMOOTH };
 
 // Temporary screen-space tip only. Both event streams can carry the same report.
 export function tipPredictor() {

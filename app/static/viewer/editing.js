@@ -9,11 +9,16 @@ import { uploadSpan } from './renderer.js';
 import { removedImages, images, hiddenImages, moveQuad, imageBox } from './images.js';
 import { dirty, vis, stop } from './camera.js';
 import { closePanels } from './panels.js';
+import { savedColors, setupPicker, toCss } from './color.js';
 
 // ---- Editing. Changes are saved beside the note, never written into it.
 const SWATCHES = [0xff000000, 0xffbd5e18, 0xff46b045, 0xff2233ff];
 const MARKERS = [0xff28eaff, 0xff63ec7b, 0xffffce46, 0xffbd76ff];
-let penColor = SWATCHES[0], markerColor = MARKERS[0];
+// The colour in hand stays across visits, like the width.
+const remembered = (kind, fallback) => {
+  try { const c = Number(localStorage.getItem('color:' + kind)); return c ? c >>> 0 : fallback; } catch { return fallback; }
+};
+let penColor = remembered('pen', SWATCHES[0]), markerColor = remembered('marker', MARKERS[0]);
 const inkColor = () => view.tool === 'marker' ? markerColor : penColor;
 const undoStack = [], redoStack = [];
 const syncHistory = () => { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; };
@@ -47,9 +52,19 @@ const syncStrip = () => {
   syncTools(view.tool, widths[view.selS[0]]);
   const hasSel = !!view.selBox, pen = view.tool !== 'select';
   $('strip').hidden = !view.editing || !(hasSel || pen); $('selTools').hidden = !hasSel;
-  const shown = view.selS.length ? colors[view.selS[0]] : inkColor();
-  document.querySelectorAll('.swatch').forEach(b => b.classList.toggle('on', (+b.dataset.c & 0xffffff) === (shown & 0xffffff)));
+  $('toLayer').hidden = !view.selS.length;
+  const shown = shownColor();
+  let match = false;
+  document.querySelectorAll('.swatch[data-c]').forEach(b => {
+    const on = (+b.dataset.c & 0xffffff) === (shown & 0xffffff);
+    b.classList.toggle('on', on); match ||= on;
+  });
+  // The wheel stands for any colour the swatches don't have.
+  const wheel = $('wheelButton');
+  wheel.classList.toggle('on', !match);
+  wheel.style.setProperty('--now', toCss(shown));
 };
+const shownColor = () => view.selS.length ? colors[view.selS[0]] : inkColor();
 function setSelection(strokes, imgs) {
   flagAll(view.selS, 0); allChunks.forEach(c => { c.sel = false; });
   images.forEach(im => { im.sel = false; });
@@ -57,6 +72,7 @@ function setSelection(strokes, imgs) {
   flagAll(view.selS, SELECTED);
   view.selI.forEach(i => { images[i].sel = true; });
   measureSelection(); syncStrip(); dirty();
+  if ($('layers').matches(':popover-open')) renderLayers();
 }
 const shownNow = s => !hidden.has(s) && writable(layer[s]) && vis[pal[s]] > .5;
 const inPolygon = (x, y, poly) => {
@@ -182,7 +198,7 @@ function setEditing(on) {
 }
 function setTool(name) {
   view.tool = name;
-  showSwatches(name === 'marker' ? MARKERS : SWATCHES);
+  showSwatches();
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === name));
   if (name !== 'select') setSelection([], []);
   syncStrip();
@@ -190,21 +206,35 @@ function setTool(name) {
 $('pick').onclick = () => setEditing(true);
 $('done').onclick = () => setEditing(false);
 document.querySelectorAll('.tool').forEach(b => { b.onclick = () => setTool(b.dataset.tool); });
-const showSwatches = palette => $('swatches').replaceChildren(...palette.map(c => {
-  const b = document.createElement('button'), dot = document.createElement('i');
-  b.className = 'swatch'; b.dataset.c = c; b.setAttribute('aria-label', colorName(c & 0xffffff));
-  dot.style.background = `rgb(${c & 255},${c >> 8 & 255},${c >> 16 & 255})`; b.append(dot);
-  b.onclick = () => {
-    if (view.selS.length) {
-      const list = view.selS.slice(), old = list.map(s => colors[s]), next = list.map((s, i) => (c & 0xffffff) | (old[i] & 0xff000000));
-      run({ do: () => paint(list, next), undo: () => paint(list, old) });
-    } else if (view.tool === 'marker') markerColor = c;
+const chooseColor = c => {
+  if (view.selS.length) {
+    const list = view.selS.slice(), old = list.map(s => colors[s]), next = list.map((s, i) => (c & 0xffffff) | (old[i] & 0xff000000));
+    run({ do: () => paint(list, next), undo: () => paint(list, old) });
+  } else {
+    if (view.tool === 'marker') markerColor = c;
     else penColor = c;
-    syncStrip();
-  };
-  return b;
-}));
-showSwatches(SWATCHES);
+    try { localStorage.setItem('color:' + paletteKind(), c >>> 0); } catch {}
+  }
+  syncStrip();
+};
+const paletteKind = () => view.tool === 'marker' ? 'marker' : 'pen';
+function showSwatches() {
+  const kind = paletteKind(), builtIn = kind === 'marker' ? MARKERS : SWATCHES;
+  const own = savedColors(kind).filter(c => !builtIn.some(b => (b & 0xffffff) === (c & 0xffffff)));
+  const wheel = document.createElement('button'), ring = document.createElement('i');
+  wheel.id = 'wheelButton'; wheel.className = 'swatch wheel'; wheel.title = 'Custom colour';
+  wheel.setAttribute('aria-label', 'Custom colour'); wheel.append(ring);
+  wheel.popoverTargetElement = $('colors');
+  $('swatches').replaceChildren(...[...builtIn, ...own].map(c => {
+    const b = document.createElement('button'), dot = document.createElement('i');
+    b.className = 'swatch'; b.dataset.c = c; b.setAttribute('aria-label', colorName(c & 0xffffff));
+    dot.style.background = toCss(c); b.append(dot);
+    b.onclick = () => chooseColor(c);
+    return b;
+  }), wheel);
+}
+showSwatches();
+setupPicker({ pick: chooseColor, changed: () => { showSwatches(); syncStrip(); }, source: () => [paletteKind(), shownColor()] });
 const removeSelection = () => {
   const list = view.selS.slice(), imgs = view.selI.slice();
   setSelection([], []);
@@ -231,7 +261,8 @@ $('reset').onclick = async () => {
 
 export { record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection };
 
-export function erasePath(path, radius, whole) {
+// One gesture erases in steps while the pen moves. Each step swaps strokes for the pieces that survive.
+export function eraseStep(path, radius, whole) {
   const originals = [], made = [];
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const [x, y] of path) {
@@ -260,13 +291,27 @@ export function erasePath(path, radius, whole) {
     // The points already follow the rendered curve. Smoothing again would move the cut ends.
     for (const { p, q } of pieces) made.push(appendStroke(p, widths[s], colors[s], straight[s] | STRAIGHT, 0, q, { group: layer[s], time: times[s], original: s }));
   }
-  if (!originals.length) return;
-  const swap = (off, on) => { setHidden(off, [], true); setHidden(on, [], false); };
-  run({ do: () => swap(originals, made), undo: () => swap(made, originals) });
+  if (!originals.length) return null;
+  swap(originals, made);
+  return { originals, made };
+}
+const swap = (off, on) => { setHidden(off, [], true); setHidden(on, [], false); };
+// Undo walks the steps backwards, because a later step can cut pieces an earlier one made.
+export function dropErase(steps) {
+  for (const { originals, made } of steps.toReversed()) swap(made, originals);
+}
+export function recordErase(steps) {
+  if (!steps.length) return;
+  record({
+    do: () => { for (const { originals, made } of steps) swap(originals, made); },
+    undo: () => dropErase(steps),
+  });
 }
 
 function renderLayers() {
   $('layersButton').title = 'Layers · ' + names.get(active);
+  const n = view.selS.length;
+  $('layers').querySelector('.phead span').textContent = n ? `Move ${n} stroke${n > 1 ? 's' : ''} to…` : 'Layers';
   $('layerList').replaceChildren(...Array.from(names, ([id, name]) => {
     const row = document.createElement('div');
     row.className = 'layerRow';
