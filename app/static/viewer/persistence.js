@@ -4,19 +4,27 @@ import { hiddenImages } from './images.js';
 import { createSaveQueue } from './queue.js';
 
 const REJOIN = 'concepts-rejoin';
+let refresh;
+const onMerge = callback => { refresh = callback; };
 const reloadMerged = () => {
-  try { sessionStorage.setItem(REJOIN, JSON.stringify({ id: manifest.id, editing: view.editing })); } catch {}
+  try { sessionStorage.setItem(REJOIN, JSON.stringify({ id: manifest.id, editing: view.editing, tool: view.tool })); } catch {}
   location.reload();
 };
 const packMatrix = m => m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 ? [m[4], m[5]] : m;
 const isIdentity = m => Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[4]) < 1e-3 && Math.abs(m[5]) < 1e-3;
+// Round-trip fields owned by other tools, without retaining a second copy of point arrays.
+const metadata = new Map();
+function rememberInk({ id, p, q, w, c, t, s, h, ...extra }) {
+  if (Object.keys(extra).length) metadata.set(id, extra);
+}
+for (const stroke of edits.ink || []) rememberInk(stroke);
 const snapshot = () => {
   const pack = map => Object.fromEntries([...map].filter(([, m]) => !isIdentity(m)).map(([k, m]) => [k, packMatrix(m)]));
   const ink = [];
   for (let s = N0; s < strokeCount(); s++) {
     if (hidden.has(s)) continue;
     const o = offsets[s], q = Array.from(Q.subarray(o, o + counts[s]));
-    const stroke = { id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] };
+    const stroke = { ...metadata.get(inkIds[s]), id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] };
     if (q.some(v => v !== 128)) stroke.q = q;
     ink.push(stroke);
   }
@@ -40,7 +48,7 @@ async function sendEdits(body, revision, continuation) {
 }
 
 const saves = createSaveQueue({
-  revision: edits.rev || 0, snapshot, send: sendEdits, reload: reloadMerged,
+  revision: edits.rev || 0, snapshot, send: sendEdits, reload: () => refresh(),
   report(error) {
     if (error.message === 'replaced') toast('This drawing was replaced. Reload before editing again.', 8000);
     else if (error.message === 'expired') toast('This tab is too far behind to merge. Your last changes are unsaved.', 8000);
@@ -49,4 +57,4 @@ const saves = createSaveQueue({
 });
 const save = () => { if (!archived) saves.schedule(); };
 
-export { saves, save, isIdentity, snapshot, REJOIN };
+export { saves, save, isIdentity, snapshot, REJOIN, rememberInk, onMerge, reloadMerged };

@@ -140,8 +140,8 @@ const paint = (strokes, values) => {
   view.miniDirty = true; dirty();
 };
 // New strokes go at the end of the instance data, as a chunk of their own.
-const appendStroke = (pts, width, color, flags, dash, scale) => {
-  const s = addRecord(pts, width, color, flags, dash, Math.max(lastWrite(), 0), scale);
+const appendStroke = (pts, width, color, flags, dash, scale, key, time = Math.max(lastWrite(), 0)) => {
+  const s = addRecord(pts, width, color, flags, dash, time, scale, key);
   rank[s] = byTime.length; byTime.push(s);
   const p = paletteOf(s); pal[s] = p; paletteTotal[p]++;
   measureStroke(s);
