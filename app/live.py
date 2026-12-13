@@ -57,16 +57,28 @@ def look(data, peer):
 
 
 def remember(room, ws, outbox, message):
-    """Keep a socket's latest view. Its first one also brings it everyone else's."""
+    """Keep a socket's latest view. Its first one also brings it everyone else's.
+
+    A socket keeps the viewer id it first sent, so it can't steer another viewer's followers.
+    Returns False when another socket already holds that id, as a duplicated tab does."""
     with lock:
         seen = views.setdefault(room, {})
+        if ws in seen and seen[ws]['viewer'] != message['viewer']:
+            raise ValueError
         if ws not in seen:
+            if any(other['viewer'] == message['viewer'] for other in seen.values()):
+                try:
+                    outbox.put_nowait(json.dumps(dict(taken=True)))
+                except queue.Full:
+                    pass
+                return False
             try:
                 for other in seen.values():
                     outbox.put_nowait(json.dumps(other))
             except queue.Full:
                 pass  # The rest arrive as those viewers move.
         seen[ws] = message
+    return True
 
 
 def preview(raw, peer):
@@ -144,9 +156,8 @@ def connect(handler, target):
                 return
             for raw in ws:
                 message = preview(raw, peer)
-                if 'view' in message:
-                    remember(room, ws, outbox, message)
-                publish(room, message, ws)
+                if 'view' not in message or remember(room, ws, outbox, message):
+                    publish(room, message, ws)
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
             ws.close(1008, 'Invalid ink')
         except (ConnectionClosed, FileNotFoundError):

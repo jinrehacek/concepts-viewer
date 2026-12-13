@@ -358,6 +358,19 @@ def remote_edits(browser, url, note, api):
     ink = api.get(note + 'edits.json').json()['ink']
     # Only A's two eraser pieces remain.
     assert len(ink) == 2 and all('replaySource' in i for i in ink), ink
+    # Recolouring the lower of two crossing strokes keeps it underneath on B too.
+    with b.expect_response(lambda r: r.request.method == 'PUT') as response:
+        pen(b, [(x, 300, .5) for x in range(300, 401, 20)])
+    a.wait_for_function(f"() => window.__viewer.rev() >= {response.value.json()['rev']}")
+    a.click('[data-tool=pen]')
+    saved(lambda: pen(a, [(350, y, .5) for y in range(250, 351, 20)]))
+    a.click('[data-tool=select]')
+    a.mouse.click(310, 300)
+    assert a.evaluate('window.__viewer.selected.strokes') == 1
+    saved(lambda: a.click('.swatch >> nth=2'))
+    b.wait_for_timeout(100)
+    assert pixel(a, 350, 300) < 150, 'A\'s later stroke should cover the crossing'
+    assert pixel(b, 350, 300) < 150, 'B drew the recoloured stroke on top'
 
     # Following: B fits A's view, and leaves when it moves on its own.
     b.wait_for_function("() => document.querySelector('#edit .people .n').textContent === '2'")
@@ -366,6 +379,13 @@ def remote_edits(browser, url, note, api):
     a.evaluate('window.__viewer.jump(300, 200, 6)')
     b.wait_for_function('() => Math.abs(__viewer.view.cx - 300) < 1 && Math.abs(__viewer.view.z - 6) < .01')
     assert b.evaluate("document.querySelector('#edit .people').classList.contains('on')")
+    # B keeps up while A pans, not only once A stops.
+    a.evaluate('''() => { window.panning = true; let n = 0; const t = setInterval(() => {
+        __viewer.jump(300 + 4 * ++n, 200, 6); if (n === 100) { clearInterval(t); window.panning = false; } }, 16); }''')
+    b.wait_for_function('() => __viewer.view.cx > 340')
+    assert a.evaluate('window.panning'), 'B only moved once A stopped panning'
+    a.wait_for_function('() => !window.panning')
+    b.wait_for_function('() => Math.abs(__viewer.view.cx - 700) < 1')
     b.mouse.move(640, 360)
     b.mouse.wheel(0, 200)
     b.wait_for_function("() => !document.querySelector('#edit .people').classList.contains('on')")

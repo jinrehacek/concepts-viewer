@@ -78,7 +78,7 @@ const passes = new Map(), allChunks = [];
 const placeChunk = (chunk, see, id) => {
   if (!passes.has(id)) passes.set(id, { chunks: [], glass: new Map() });
   const { chunks, glass } = passes.get(id);
-  chunk.sel = false; allChunks.push(chunk);
+  chunk.sel = false; chunk.layer = id; chunk.see = see; allChunks.push(chunk);
   if (see) { if (!glass.has(see)) glass.set(see, []); glass.get(see).push(chunk); } else chunks.push(chunk);
 };
 // Layer moves are infrequent. Repack once so one draw call never spans two layers.
@@ -103,6 +103,27 @@ export function buildChunks() {
 }
 buildChunks();
 const prepMs = Math.round(performance.now() - prepStart);
+
+// Draw a changed stroke again in the slots it already has, so it keeps its place in the paint order.
+// Returns how many slots it no longer needs, or -1 when it moved to another pass or needs more room.
+export function rewriteStroke(s) {
+  const c = allChunks[chunkOf[s]];
+  if (!c || c.layer !== layer[s] || c.see !== washOf(s)) return -1;
+  const [m0, mn] = rangeMain[s], [l0, ln] = rangeLite[s], at = used;
+  emitMain(s); emitLite(s);
+  const nm = rangeMain[s][1], nl = rangeLite[s][1];
+  used = at;
+  rangeMain[s] = [m0, mn]; rangeLite[s] = [l0, ln];
+  if (nm > mn || nl > ln) return -1;
+  data.copyWithin(m0 * STRIDE, at, at + nm * STRIDE);
+  data.copyWithin(l0 * STRIDE, at + nm * STRIDE, at + (nm + nl) * STRIDE);
+  // Slots left over stay hidden until the next repack.
+  for (const [start, from, to] of [[m0, nm, mn], [l0, nl, ln]]) {
+    for (let i = start + from; i < start + to; i++) { const b = i * STRIDE + 7; ints[b] = (ints[b] & 0xff) | HIDDEN << 8; }
+  }
+  rangeMain[s] = [m0, nm]; rangeLite[s] = [l0, nl];
+  return mn - nm + ln - nl;
+}
 
 export { used, data, boxes, passes, rangeMain, rangeLite, ints, allChunks, chunkOf, measureStroke, emitMain, emitLite, placeChunk, prepMs };
 

@@ -3,7 +3,7 @@ import { $, archived, manifest, ptrs, toast, view } from './boot.js';
 import { W, H, draw } from './camera.js';
 import { saves, onMerge, reloadMerged } from './persistence.js';
 import { reconcile } from './remote.js';
-import { seen, gone, viewMessage, resetPresence, onPresence } from './presence.js';
+import { seen, gone, viewMessage, resetPresence, onPresence, renewViewer } from './presence.js';
 
 const drawing = manifest.generation || manifest.fingerprint;
 let socket, retry = 500, reconnect;
@@ -127,6 +127,7 @@ function connect() {
     retry = 500;
     const data = JSON.parse(event.data);
     if ('rev' in data) refresh(data.rev);
+    else if (data.taken) { renewViewer(); announce(true); }
     else receive(data);
   };
   ws.onclose = event => {

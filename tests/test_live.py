@@ -69,6 +69,23 @@ class LiveTest(unittest.TestCase):
             a.recv(2)
         self.assertTrue(json.loads(b.recv(2))['left'])
 
+    def test_viewer_ids(self):
+        a, b = self.join(), self.join()
+        for ws in a, b:
+            self.assertEqual(json.loads(ws.recv(2)), {'rev': 0})
+        a.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-a')))
+        # A duplicated tab starts with the same id. It is asked for a new one, and nobody sees the copy.
+        b.send(json.dumps(dict(view=[5, 5, 10, 10], viewer='tab-a')))
+        self.assertEqual(json.loads(b.recv(2)), {'taken': True})
+        b.send(json.dumps(dict(view=[5, 5, 10, 10], viewer='tab-b')))
+        self.assertEqual(json.loads(b.recv(2))['viewer'], 'tab-a')
+        self.assertEqual(json.loads(a.recv(2))['viewer'], 'tab-b')
+        # A socket can't speak for another viewer once it has one.
+        b.send(json.dumps(dict(view=[9, 9, 10, 10], viewer='tab-a')))
+        with self.assertRaises(ConnectionClosedError):
+            b.recv(2)
+        self.assertTrue(json.loads(a.recv(2))['left'])
+
     def test_views_never_disconnect(self):
         room, outbox = ('note', 'v1'), queue.Queue(maxsize=64)
         reader = type('Socket', (), {'socket': None})()

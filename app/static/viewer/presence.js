@@ -10,8 +10,12 @@ const browser = /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /
 const stored = (store, key, make) => {
   try { const v = store.getItem(key); if (v) return v; const made = make(); store.setItem(key, made); return made; } catch { return make(); }
 };
-// Session storage keeps the id across reloads of this tab, but not across tabs.
-const me = stored(sessionStorage, 'viewer-id', () => crypto.randomUUID());
+// Session storage keeps the id across reloads of this tab. A duplicated tab copies it, and the server asks for a new one.
+let me = stored(sessionStorage, 'viewer-id', () => crypto.randomUUID());
+export function renewViewer() {
+  me = crypto.randomUUID();
+  try { sessionStorage.setItem('viewer-id', me); } catch {}
+}
 let myName = stored(localStorage, 'viewer-name', () => '') || [device, browser].filter(Boolean).join(' · ');
 
 const peers = new Map(); // server peer id -> { viewer, name, view, follow }
@@ -24,12 +28,11 @@ export function viewMessage() {
 export function seen(data) {
   const before = peers.get(data.peer);
   peers.set(data.peer, data);
-  if (data.viewer === leader) {
-    clearTimeout(lostTimer);
-    leaderName = data.name;
-    if (data.follow === me) unfollow(`${data.name} is following you, so you stopped following them.`);
-    else lead(data.view);
-  }
+  if (data.viewer === leader) { clearTimeout(lostTimer); leaderName = data.name; }
+  // Viewers following each other in a circle would zoom each other out. The lowest id in the circle lets go.
+  const circle = leader && chain(leader);
+  if (circle?.at(-1) === me && circle.every(v => me <= v)) unfollow(`${leaderName} ends up following you, so you stopped following them.`);
+  else if (data.viewer === leader) lead(data.view);
   // Views arrive many times a second. The list only shows names and who follows whom.
   if (!before || before.name !== data.name || before.follow !== data.follow) render();
 }
@@ -48,6 +51,14 @@ export function resetPresence() {
   render();
 }
 
+// Who a viewer follows, who that one follows, and so on.
+function chain(viewer) {
+  const next = new Map([...peers.values()].map(p => [p.viewer, p.follow]));
+  const seen = [viewer];
+  for (let v = next.get(viewer); v && seen.length <= next.size; v = next.get(v)) { seen.push(v); if (v === me) break; }
+  return seen;
+}
+const followsMe = viewer => chain(viewer).at(-1) === me;
 // Fit the leader's whole view on this screen, whatever its size.
 function lead([cx, cy, w, h]) {
   goal = { cx, cy, z: clampZ(Math.min(W / w, H / h)) };
@@ -111,11 +122,12 @@ function render() {
     label.className = 'label'; label.textContent = p.name;
     const note = document.createElement('span');
     note.className = 'count';
-    note.textContent = p.viewer === leader ? 'Following' : p.follow === me ? 'Follows you' : p.follow ? 'Following someone' : 'Follow';
+    const circle = followsMe(p.viewer);
+    note.textContent = p.viewer === leader ? 'Following' : p.follow === me ? 'Follows you' : circle ? 'Follows you indirectly' : p.follow ? 'Following someone' : 'Follow';
     main.append(label, note);
     main.setAttribute('aria-pressed', p.viewer === leader);
-    // Two viewers following each other would chase each other's zoom.
-    main.disabled = p.follow === me;
+    // Viewers following each other would chase each other's zoom.
+    main.disabled = p.viewer !== leader && circle;
     main.onclick = () => { p.viewer === leader ? unfollow() : follow(p); $('peers').hidePopover(); };
     go.className = 'only'; go.textContent = 'Go to';
     go.setAttribute('aria-label', 'Go to ' + p.name + '’s view');
