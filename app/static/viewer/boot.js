@@ -11,6 +11,8 @@ try {
   const [m, b, e, p] = await Promise.all([fetch('notes.json'), fetch('notes.bin'), fetch('edits.json'), fetch('profile.json').catch(() => null)]);
   if (!m.ok || !b.ok || !e.ok) throw new Error(`HTTP ${m.status}/${b.status}/${e.status}`);
   manifest = await m.json();
+  const drawing = e.headers.get('X-Concepts-Drawing');
+  if (drawing && drawing !== (manifest.generation || manifest.fingerprint)) throw Error('replaced');
   buf = await b.arrayBuffer();
   edits = await e.json();
   // Optional, hand-written per note. See README: heading colours and section fixes.

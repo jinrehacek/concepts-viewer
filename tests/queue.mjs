@@ -34,3 +34,26 @@ test('failed save stays pending and can be retried', async () => {
   assert.equal(await queue.flush(), true);
   assert.equal(tries, 2);
 });
+
+test('only an idle queue can adopt a remote revision and end a merge continuation', async () => {
+  const calls = [];
+  const queue = createSaveQueue({
+    revision: 1, snapshot: () => ({}), reload() {}, report: assert.fail,
+    async send(body, rev, continuation) {
+      calls.push([rev, continuation]);
+      return { rev: rev + 1, merged: true };
+    },
+  });
+  queue.schedule();
+  assert.throws(() => queue.adopt(3));
+  const pending = queue.flush();
+  assert.throws(() => queue.adopt(3));
+  await pending;
+  assert.ok(queue.merged);
+  assert.throws(() => queue.adopt(1));
+  queue.adopt(3);
+  assert.equal(queue.merged, false);
+  queue.schedule();
+  await queue.flush();
+  assert.deepEqual(calls, [[1, false], [3, false]]);
+});

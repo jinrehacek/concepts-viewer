@@ -5,6 +5,7 @@ from urllib.parse import unquote
 
 import concepts
 import exporter
+import live
 from edits import Conflict, clean_edits, read_edits, save_edits
 from storage import (ARCHIVE, ID, LIBRARY, NOTES, TMP, build_lock, clean_library,
                      edits_lock, initialize, install, library, pick_id, stamp, write_json)
@@ -125,8 +126,17 @@ class Handler(BaseHTTPRequestHandler):
             if not os.path.exists(f'{base}/profile.json'):
                 return self.json(200, {})
             return self.file(f'{base}/profile.json', 'application/json')
+        if rest == '/live' and not archived and self.command == 'GET':
+            return live.connect(self, base)
         if rest == '/edits.json':
-            return self.json(200, read_edits(base))
+            with edits_lock:
+                with open(f'{base}/notes.json') as f:
+                    meta = json.load(f)
+                state = read_edits(base)
+            self.reply(200, json.dumps(state).encode(), extra=[
+                ('X-Concepts-Drawing', meta.get('generation', meta.get('fingerprint', ''))),
+                ('Cache-Control', 'no-store')])
+            return
         if rest == '/notes.bin':
             return self.file(f'{base}/notes.bin', 'application/octet-stream')
         img = re.fullmatch(r'/images/([0-9a-f-]{36}\.(?:png|jpg|jpeg|webp|gif))', rest)
@@ -221,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(409, dict(error=str(exc)))
         except FileNotFoundError:
             return self.json(404, dict(error='This note doesn’t exist.'))
+        live.publish((target, drawing), dict(rev=rev))
         self.json(200, dict(ok=True, rev=rev, merged=merged))
 
     def put_library(self):
