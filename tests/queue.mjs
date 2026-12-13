@@ -6,12 +6,14 @@ test('changes during a merge are saved before reloading', async () => {
   const events = [];
   let value = 0;
   const queue = createSaveQueue({
-    revision: 1, snapshot: () => ++value,
+    revision: 1,
+    snapshot: () => ++value,
     async send(body, rev, continuation) {
       events.push([body, rev, continuation]);
       return { rev: rev + 2, merged: true };
     },
-    reload: () => events.push('reload'), report: assert.fail,
+    reload: () => events.push('reload'),
+    report: assert.fail,
   });
   queue.schedule();
   const pending = queue.flush();
@@ -23,7 +25,9 @@ test('changes during a merge are saved before reloading', async () => {
 test('failed save stays pending and can be retried', async () => {
   let tries = 0;
   const queue = createSaveQueue({
-    revision: 0, snapshot: () => ({}), report() {},
+    revision: 0,
+    snapshot: () => ({}),
+    report() {},
     async send() {
       if (!tries++) throw new Error();
       return { rev: 1, merged: false };
@@ -38,7 +42,10 @@ test('failed save stays pending and can be retried', async () => {
 test('only an idle queue can adopt a remote revision and end a merge continuation', async () => {
   const calls = [];
   const queue = createSaveQueue({
-    revision: 1, snapshot: () => ({}), reload() {}, report: assert.fail,
+    revision: 1,
+    snapshot: () => ({}),
+    reload() {},
+    report: assert.fail,
     async send(body, rev, continuation) {
       calls.push([rev, continuation]);
       return { rev: rev + 1, merged: true };
@@ -55,5 +62,8 @@ test('only an idle queue can adopt a remote revision and end a merge continuatio
   assert.equal(queue.merged, false);
   queue.schedule();
   await queue.flush();
-  assert.deepEqual(calls, [[1, false], [3, false]]);
+  assert.deepEqual(calls, [
+    [1, false],
+    [3, false],
+  ]);
 });

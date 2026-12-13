@@ -1,0 +1,11 @@
+{
+  "name": "concepts-viewer-web",
+  "private": true,
+  "type": "module",
+  "description": "The viewer's browser code: strict TypeScript, compiled file by file next to the sources by esbuild",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,6 +1,10 @@
 // The transport resolves with {rev, merged}. Only one snapshot may be in flight.
 export function createSaveQueue({ revision, snapshot, send, reload, report }) {
-  let timer, active, pending = false, continuation = false, resetting = false;
+  let timer,
+    active,
+    pending = false,
+    continuation = false,
+    resetting = false;
   async function drain() {
     try {
       while (pending) {
@@ -34,15 +38,23 @@ export function createSaveQueue({ revision, snapshot, send, reload, report }) {
     timer = setTimeout(flush, 350);
   }
   async function reset() {
-    if (active && !await active) return false;
+    if (active && !(await active)) return false;
     resetting = pending = true;
     return flush();
   }
   return {
-    schedule, flush, reset,
-    get busy() { return !!active || pending; },
-    get revision() { return revision; },
-    get merged() { return continuation; },
+    schedule,
+    flush,
+    reset,
+    get busy() {
+      return !!active || pending;
+    },
+    get revision() {
+      return revision;
+    },
+    get merged() {
+      return continuation;
+    },
     adopt(rev) {
       if (active || pending || rev < revision) throw new Error('Stale edit snapshot');
       revision = rev;

@@ -6,7 +6,9 @@ import { reconcile } from './remote.js';
 import { seen, gone, viewMessage, resetPresence, onPresence, renewViewer } from './presence.js';
 
 const drawing = manifest.generation || manifest.fingerprint;
-let socket, retry = 500, reconnect;
+let socket,
+  retry = 500,
+  reconnect;
 const previews = new Map();
 const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag);
 const group = svg('g');
@@ -52,8 +54,10 @@ function receive(data) {
   if (!item) {
     if (previews.size >= 128) remove(previews.keys().next().value);
     const line = svg('polyline');
-    const r = c & 255, g = c >> 8 & 255, b = c >> 16 & 255;
-    const light = view.dark && (c >>> 24) === 255 && .3 * r + .59 * g + .11 * b < 77;
+    const r = c & 255,
+      g = (c >> 8) & 255,
+      b = (c >> 16) & 255;
+    const light = view.dark && c >>> 24 === 255 && 0.3 * r + 0.59 * g + 0.11 * b < 77;
     line.setAttribute('stroke', light ? '#e8ebed' : `rgb(${r},${g},${b})`);
     line.setAttribute('opacity', (c >>> 24) / 255);
     line.setAttribute('stroke-width', w);
@@ -68,7 +72,8 @@ function receive(data) {
   const points = item.line.points;
   for (let i = 0; i < p.length; i += 2) {
     const point = $('over').createSVGPoint();
-    point.x = p[i]; point.y = p[i + 1];
+    point.x = p[i];
+    point.y = p[i + 1];
     if (!points.length) points.appendItem(point); // A zero-length segment shows a single tap.
     points.appendItem(point);
     if (points.length > 8192) points.removeItem(0);
@@ -80,7 +85,11 @@ function receive(data) {
 // Patch this tab in place. Reload only when the incoming state can't be reproduced here.
 function apply(state) {
   let done = false;
-  try { done = reconcile(state); } catch (error) { console.error(error); }
+  try {
+    done = reconcile(state);
+  } catch (error) {
+    console.error(error);
+  }
   if (!done) return reloadMerged();
   saves.adopt(state.rev);
   const saved = new Set(state.ink.map(i => i.id));
@@ -88,7 +97,9 @@ function apply(state) {
   draw();
 }
 
-let wanted = 0, fetching = false, timer;
+let wanted = 0,
+  fetching = false,
+  timer;
 const busy = () => ptrs.size || view.drag || saves.busy;
 function refresh(rev = saves.revision) {
   wanted = Math.max(wanted, rev);
@@ -97,7 +108,10 @@ function refresh(rev = saves.revision) {
 }
 async function sync() {
   if (fetching || (wanted <= saves.revision && !saves.merged)) return;
-  if (busy()) { timer = setTimeout(sync, 200); return; }
+  if (busy()) {
+    timer = setTimeout(sync, 200);
+    return;
+  }
   fetching = true;
   try {
     const response = await fetch('edits.json', { cache: 'no-store' });
@@ -121,14 +135,16 @@ function connect() {
   const url = new URL('live', location.href);
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('drawing', drawing);
-  const ws = socket = new WebSocket(url);
+  const ws = (socket = new WebSocket(url));
   ws.onopen = () => announce(true);
   ws.onmessage = event => {
     retry = 500;
     const data = JSON.parse(event.data);
     if ('rev' in data) refresh(data.rev);
-    else if (data.taken) { renewViewer(); announce(true); }
-    else receive(data);
+    else if (data.taken) {
+      renewViewer();
+      announce(true);
+    } else receive(data);
   };
   ws.onclose = event => {
     if (socket !== ws) return;
@@ -140,16 +156,23 @@ function connect() {
   };
 }
 // Others can follow this view. Send it at most ten times a second, and only when it changed.
-let sentView = '', lastSent = 0, viewTimer = 0;
+let sentView = '',
+  lastSent = 0,
+  viewTimer = 0;
 export function announce(force = false) {
   if (socket?.readyState !== 1) return;
-  const message = viewMessage(), text = JSON.stringify(message);
+  const message = viewMessage(),
+    text = JSON.stringify(message);
   if (!force && text === sentView) return;
   clearTimeout(viewTimer);
   const wait = 100 - (performance.now() - lastSent);
-  if (!force && wait > 0) { viewTimer = setTimeout(announce, wait); return; }
+  if (!force && wait > 0) {
+    viewTimer = setTimeout(announce, wait);
+    return;
+  }
   socket.send(text);
-  sentView = text; lastSent = performance.now();
+  sentView = text;
+  lastSent = performance.now();
 }
 export function startLive() {
   if (archived) return;
@@ -162,5 +185,7 @@ export function startLive() {
     socket?.close();
     socket = null;
   });
-  addEventListener('pageshow', event => { if (event.persisted) connect(); });
+  addEventListener('pageshow', event => {
+    if (event.persisted) connect();
+  });
 }

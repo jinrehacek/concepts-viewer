@@ -3,9 +3,21 @@
 export function inkMetrics(mode) {
   const hud = document.body.appendChild(document.createElement('pre'));
   hud.id = 'inkHud';
-  const oldest = [], latest = [], preview = [], frames = [], lifts = [];
-  const rawDelay = [], rawLead = [], idle = [];
-  let reports = 0, events = 0, rawEvents = 0, lastFrame, raf, refresh, kind;
+  const oldest = [],
+    latest = [],
+    preview = [],
+    frames = [],
+    lifts = [];
+  const rawDelay = [],
+    rawLead = [],
+    idle = [];
+  let reports = 0,
+    events = 0,
+    rawEvents = 0,
+    lastFrame,
+    raf,
+    refresh,
+    kind;
   let moveTime, rawTime, baselineFrame, baselineId, idleTimer;
 
   function sample(list, ms) {
@@ -17,7 +29,7 @@ export function inkMetrics(mode) {
     if (!list.length) return '–';
     const sorted = list.slice().sort((a, b) => a - b);
     const at = p => sorted[Math.ceil(sorted.length * p) - 1].toFixed(1);
-    return at(.5) + '/' + at(.95);
+    return at(0.5) + '/' + at(0.95);
   }
   function show() {
     refresh = 0;
@@ -40,9 +52,10 @@ export function inkMetrics(mode) {
   }
   // Skip the initial board load and the delayed redraw after pen-up.
   function scheduleBaseline() {
-    if (idle.length < 60) idleTimer = setTimeout(() => {
-      baselineId = requestAnimationFrame(baseline);
-    }, 750);
+    if (idle.length < 60)
+      idleTimer = setTimeout(() => {
+        baselineId = requestAnimationFrame(baseline);
+      }, 750);
   }
   scheduleBaseline();
   function frame(now) {
@@ -55,7 +68,8 @@ export function inkMetrics(mode) {
   }
   function cancel() {
     cancelAnimationFrame(raf);
-    raf = 0; lastFrame = rawTime = undefined;
+    raf = 0;
+    lastFrame = rawTime = undefined;
     scheduleBaseline();
   }
   return {
