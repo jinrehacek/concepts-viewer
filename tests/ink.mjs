@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startStroke, tipPredictor } from '../app/static/viewer/ink.js';
+import { startStroke, tipPredictor } from '../app/static/viewer/ink.ts';
 
 function shapeStroke(samples, settings) {
   const stroke = startStroke(settings);
@@ -88,7 +88,7 @@ test('tip looks ahead only through consistent motion and ignores repeated report
   assert.equal(tip(8, -40, 56).clientY, -40);
 });
 
-import { splitCurve } from '../app/static/viewer/erase.js';
+import { splitCurve } from '../app/static/viewer/erase.ts';
 
 test('a fast pass cuts between samples and interpolates pressure at both round ends', () => {
   const line = [[0, 100], [0, 0], [0.5, 1.5], 4];

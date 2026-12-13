@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSaveQueue } from '../app/static/viewer/queue.js';
+import { createSaveQueue } from '../app/static/viewer/queue.ts';
 
 test('changes during a merge are saved before reloading', async () => {
   const events = [];
