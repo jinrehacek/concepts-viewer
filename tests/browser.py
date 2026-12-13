@@ -168,14 +168,14 @@ def writing_tools(page, note, api):
     assert page.inner_text('#sizeValue') == '4.6 mm'
     page.click('#layersButton')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        page.click('[aria-label="Move to Imported"]')
+        page.click('[aria-label="Move to Layer 1"]')
     page.click('[data-tool=eraser]')
     # The fixture has a single imported line through the centre of the viewport.
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.mouse.click(640, 360)
     state = api.get(note + 'edits.json').json()
     assert state['hidden'] == [0] and len(state['ink']) == 2, state
-    assert all(i['layer'] == 'source' and i['q'] and i['s'] for i in state['ink'])
+    assert all(i['layer'] == 'layer-0' and i['q'] and i['s'] for i in state['ink'])
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
     assert not api.get(note + 'edits.json').json()['ink']
@@ -183,7 +183,7 @@ def writing_tools(page, note, api):
         page.click('#redo')
     assert api.get(note + 'edits.json').json()['ink'] == state['ink']
     page.click('#layersButton')
-    page.click('[aria-label="Lock Imported"]')
+    page.click('[aria-label="Lock Layer 1"]')
     page.once('dialog', lambda d: d.accept('Practice'))
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#addLayer')
@@ -201,7 +201,7 @@ def writing_tools(page, note, api):
     page.click('#pick')
     page.click('#layersButton')
     page.click('[aria-label="Hide Practice"]')
-    assert page.is_visible('[aria-label="Unlock Imported"]')
+    assert page.is_visible('[aria-label="Unlock Layer 1"]')
     page.click('#layersButton')
     page.click('[data-tool=eraser]')
     page.click('#whole')
@@ -219,6 +219,34 @@ def writing_tools(page, note, api):
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         sweep()
     assert api.get(note + 'edits.json').json()['ink'] == state['ink'][:2]
+
+
+def imported_layers(page, note):
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.evaluate('window.__viewer.jump(55, -70, 4)')
+    page.click('#pick')
+    page.click('#layersButton')
+    assert page.locator('#layerList .label').all_text_contents() == [
+        'Annotations', 'Layer 3', 'Writing', 'Draft']
+    assert page.is_visible('[aria-label="Show Draft"]')
+    assert page.is_visible('[aria-label="Unlock Draft"]')
+    page.click('[aria-label="Hide Writing"]')
+    page.click('#layersButton')
+    page.mouse.click(640, 360)
+    assert page.evaluate('window.__viewer.selected.strokes') == 0
+    page.click('#layersButton')
+    page.click('[aria-label="Show Draft"]')
+    page.click('[aria-label="Unlock Draft"]')
+    page.click('#layersButton')
+    page.mouse.click(640, 360)
+    assert page.evaluate('window.__viewer.selected.strokes') == 1
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('#layersButton')
+    assert page.is_visible('[aria-label="Hide Draft"]')
+    assert page.is_visible('[aria-label="Show Writing"]')
 
 
 def exercise(browser, url):
@@ -283,6 +311,9 @@ def exercise(browser, url):
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
     writing_tools(page, upload(10), api)
+    response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
+    assert response.status == 201
+    imported_layers(page, response.json()['url'])
     assert not errors, errors
     print('Browser passed: two editors, replacement, archive, tablet input and eraser undo.')
 

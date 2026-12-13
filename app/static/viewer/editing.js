@@ -3,8 +3,8 @@ import { syncTools } from './tools.js';
 import { splitCurve } from './erase.js';
 import { $, view, toast, archived, canvas } from './boot.js';
 import { save, saves } from './persistence.js';
-import { curveOf, rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk } from './geometry.js';
-import { overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
+import { buildChunks, curveOf, rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk } from './geometry.js';
+import { originalLayer, overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
 import { uploadSpan } from './renderer.js';
 import { removedImages, images, hiddenImages, moveQuad, imageBox } from './images.js';
 import { dirty, vis, stop } from './camera.js';
@@ -78,7 +78,7 @@ const selectInside = (poly, add) => {
     for (let i = 0; i < n; i += step, tried++) if (inPolygon(P[2 * (o + i)], P[2 * (o + i) + 1], poly)) hits++;
     if (hits * 2 >= tried) picked.add(s);
   }
-  images.forEach((im, i) => { if (writable('source') && !hiddenImages.has(i) && inPolygon((im.x0 + im.x1) / 2, (im.y0 + im.y1) / 2, poly)) pickedI.add(i); });
+  images.forEach((im, i) => { if (writable(im.layer) && !hiddenImages.has(i) && inPolygon((im.x0 + im.x1) / 2, (im.y0 + im.y1) / 2, poly)) pickedI.add(i); });
   setSelection([...picked], [...pickedI]);
   if (!view.selBox) toast('Nothing inside that loop. Draw around the writing.');
 };
@@ -156,7 +156,7 @@ const appendStroke = (pts, width, color, flags, dash, scale, group = active) => 
   chunkOf[s] = id; emitMain(s);
   const lite = used / STRIDE;
   emitLite(s);
-  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s));
+  placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0: boxes[4 * s], y0: boxes[4 * s + 1], x1: boxes[4 * s + 2], y1: boxes[4 * s + 3] }, washOf(s), layer[s]);
   uploadSpan(start, used / STRIDE);
   invalidateLayout();
   return s;
@@ -319,13 +319,12 @@ function moveToLayer(id) {
     list.forEach((s, i) => {
       layer[s] = ids[i];
       if (s < N0) {
-        if (ids[i] === 'source') assignments.delete(s);
+        if (ids[i] === originalLayer[s]) assignments.delete(s);
         else assignments.set(s, ids[i]);
       }
     });
-    // The destination may have been hidden since the original command.
-    flagAll(list.filter(s => hidden.has(s)), HIDDEN);
-    flagAll(list.filter(s => !hidden.has(s)), 0);
+    buildChunks();
+    uploadSpan(0, used / STRIDE);
     layoutChanged();
   };
   setSelection([], []);

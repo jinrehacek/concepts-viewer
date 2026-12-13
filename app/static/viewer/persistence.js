@@ -1,4 +1,4 @@
-import { names } from './layers.js';
+import { names, imported } from './layers.js';
 import { manifest, view, edits, toast, archived } from './boot.js';
 import { assignments, overrides, N0, strokeCount, removed, layer, offsets, inkIds, P, Q, counts, widths, colors, straight, STRAIGHT, WASH, times, cum, recolored } from './document.js';
 import { removedImages } from './images.js';
@@ -22,7 +22,10 @@ const snapshot = () => {
     if (layer[s] !== 'notes') stroke.layer = layer[s];
     ink.push(stroke);
   }
-  return { layers: Object.fromEntries(names), assignments: Object.fromEntries(assignments), widths: Object.fromEntries(overrides),
+  // Unchanged source names belong to the manifest, including names longer than the editor limit.
+  const layers = Object.fromEntries(names);
+  for (const { id, name } of imported) if (layers[id] === name) delete layers[id];
+  return { layers, assignments: Object.fromEntries(assignments), widths: Object.fromEntries(overrides),
     strokes: pack(cum.strokes), images: pack(cum.images), hidden: [...removed].filter(s => s < N0), hiddenImages: [...removedImages],
     colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])), ink };
 };

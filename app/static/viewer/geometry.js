@@ -1,4 +1,4 @@
-import { nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL } from './document.js';
+import { layer, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL } from './document.js';
 
 // ---- Instances: each stroke becomes short capsules, in a detailed and a zoomed-out version.
 let cap = Math.max(1, nPts0) * 3 * STRIDE, data = new Float32Array(cap), ints = new Uint32Array(data.buffer), used = 0;
@@ -74,15 +74,21 @@ const prepStart = performance.now();
 for (let s = 0; s < strokeCount(); s++) measureStroke(s);
 
 // Opaque ink shares a pass. Each see-through or highlighter colour gets its own, so overlapping segments don't darken.
-const chunks = [], glass = new Map(), allChunks = [];
-const placeChunk = (chunk, see) => {
+const passes = new Map(), allChunks = [];
+const placeChunk = (chunk, see, id) => {
+  if (!passes.has(id)) passes.set(id, { chunks: [], glass: new Map() });
+  const { chunks, glass } = passes.get(id);
   chunk.sel = false; allChunks.push(chunk);
   if (see) { if (!glass.has(see)) glass.set(see, []); glass.get(see).push(chunk); } else chunks.push(chunk);
 };
-{
+// Layer moves are infrequent. Repack once so one draw call never spans two layers.
+export function buildChunks() {
+  used = 0;
+  allChunks.length = 0;
+  passes.clear();
   const groups = new Map();
   for (let s = 0; s < strokeCount(); s++) {
-    const see = washOf(s), k = see + ':' + Math.floor(boxes[4 * s] / CELL) + ':' + Math.floor(boxes[4 * s + 1] / CELL);
+    const see = washOf(s), k = layer[s] + ':' + see + ':' + Math.floor(boxes[4 * s] / CELL) + ':' + Math.floor(boxes[4 * s + 1] / CELL);
     if (!groups.has(k)) groups.set(k, { see, list: [] });
     groups.get(k).list.push(s);
   }
@@ -92,12 +98,13 @@ const placeChunk = (chunk, see) => {
     for (const s of list) { x0 = Math.min(x0, boxes[4 * s]); y0 = Math.min(y0, boxes[4 * s + 1]); x1 = Math.max(x1, boxes[4 * s + 2]); y1 = Math.max(y1, boxes[4 * s + 3]); chunkOf[s] = id; emitMain(s); }
     const lite = used / STRIDE;
     for (const s of list) emitLite(s);
-    placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0, y0, x1, y1 }, see);
+    placeChunk({ start, count: lite - start, lite, liteCount: used / STRIDE - lite, x0, y0, x1, y1 }, see, layer[list[0]]);
   }
 }
+buildChunks();
 const prepMs = Math.round(performance.now() - prepStart);
 
-export { used, data, boxes, glass, chunks, rangeMain, rangeLite, ints, allChunks, chunkOf, measureStroke, emitMain, emitLite, placeChunk, prepMs };
+export { used, data, boxes, passes, rangeMain, rangeLite, ints, allChunks, chunkOf, measureStroke, emitMain, emitLite, placeChunk, prepMs };
 
 // The arrays are scratch space shared by flatten and the renderer. Consume them immediately.
 export function curveOf(s) {

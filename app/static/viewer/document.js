@@ -1,4 +1,4 @@
-import { active, names, muted } from './layers.js';
+import { active, names, muted, imported } from './layers.js';
 import { buf, edits } from './boot.js';
 
 // ---- Stroke store. Everything is indexed by stroke number; new ink is appended after the file's strokes.
@@ -55,7 +55,11 @@ const addPoints = (pts, scale) => {
 const STRAIGHT = 1, WASH = 2;
 const washOf = s => straight[s] & WASH || colors[s] >>> 24 < 255 ? colors[s] : 0;
 const inkIds = [];
-const layer = Array(N0).fill('source');
+const originalLayer = Array(N0).fill('source');
+for (const { id, start, count } of imported) {
+  if (count) originalLayer.fill(id, start, start + count);
+}
+const layer = originalLayer.slice();
 const assignments = new Map();
 for (const [key, id] of Object.entries(edits.assignments || {})) {
   const s = +key;
@@ -102,4 +106,4 @@ const paletteSwatch = i => {
 };
 const pal = colors.map((_, s) => { const p = paletteOf(s); paletteTotal[p]++; return p; });
 
-export { overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };
+export { originalLayer, overrides, assignments, layer, removed, nPts0, STRIDE, offsets, counts, P, Q, straight, STRAIGHT, MAX_SUB, STEP, pal, hidden, HIDDEN, dashes, widths, colors, rank, LOD_GAP, PRESSURE_ROOM, strokeCount, washOf, CELL, MAX_PAL, asMatrix, cum, byTime, times, identity, LOD_ZOOM, scaleOf, colorName, paletteNames, paletteTotal, paletteSwatch, SELECTED, movePoints, N0, mul, recolored, paletteOf, addRecord, lastWrite, invert, inkIds, WASH };

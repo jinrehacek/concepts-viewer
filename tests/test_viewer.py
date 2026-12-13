@@ -21,13 +21,22 @@ import storage
 IDENT = '12345678-1234-1234-1234-123456789abc'
 
 
-def drawing(x=10):
+def drawing(x=10, layered=False):
     """Minimal Android/Windows file with one stroke and two samples."""
     brush = [None, [None, [None, 4096], None, 1], msgpack.ExtType(5, bytes(16)), 2, 0]
     stroke = [6, [None, [None, brush]], None, None, 1, False] + [None] * 11
     stroke.append(struct.pack('<2f4H', x, 20, 42, 0, 3, 4) + struct.pack('<2f4H', 100, 120, 1, 65535, 3, 4))
     layer = [None, [None] * 6 + [True, 1], [[0, [0, stroke]]]]
-    tree = [None, [None] * 4 + [[layer]]]
+    layers = [layer]
+    if layered:
+        # A hidden layer precedes visible ink. Its stroke must not take index 0
+        # away from existing edits when an older drawing is rebuilt.
+        layer[1][2] = 'Writing'
+        uid = msgpack.ExtType(5, uuid.UUID(IDENT).bytes)
+        lower = [1, [4, uid, 'Draft', None, None, True, False, .5], [[0, [0, stroke]]]]
+        empty = [1, [4, None, None, None, None, False, True, 1], []]
+        layers = [lower, layer, empty]
+    tree = [None, [None] * 4 + [layers]]
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as archive:
         archive.writestr('metadata.json', json.dumps({'identifier': IDENT}))
@@ -70,6 +79,21 @@ class Notes(unittest.TestCase):
         self.assertEqual(stroke['brush'][2].data, bytes(16))
         self.assertEqual(struct.unpack_from('<4H', stroke['raw_points'], 8), (42, 0, 3, 4))
         self.assertEqual(struct.unpack_from('<II', (self.target / 'notes.bin').read_bytes()), (1, 2))
+
+    def test_source_layer_order_and_legacy_indices(self):
+        path = self.root / 'layered.concepts'
+        path.write_bytes(drawing(layered=True))
+        out = self.root / 'layered'
+        exporter.export(path, 'Layer test', out)
+        manifest = json.loads((out / 'notes.json').read_text())
+        draft, writing, empty = manifest['layers']
+        self.assertEqual(draft, dict(id=IDENT, name='Draft', visible=False, locked=True,
+                                     opacity=.5, start=1, count=1))
+        self.assertEqual((writing['name'], writing['start'], writing['count']), ('Writing', 0, 1))
+        self.assertEqual((empty['name'], empty['count']), ('Layer 3', 0))
+        self.assertEqual(manifest['stats']['hiddenLayers'], 1)
+        self.assertEqual(struct.unpack_from('<2I', (out / 'notes.bin').read_bytes(), 16),
+                         (0xff000000, 0x80000000))
 
     def test_repeated_save_then_undo_after_merge(self):
         self.save(ink('a'), 0)
