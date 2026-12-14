@@ -1,4 +1,4 @@
-import { inkWidth, wholeStroke, smoothing } from './tools.js';
+import { inkWidth, wholeStroke, leashLength, streamlining } from './tools.js';
 import { active, writable } from './layers.js';
 import { $, toast, view, canvas, ptrs, calm } from './boot.js';
 import { toWorld, dirty, stop, W, H, dpr, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
@@ -30,7 +30,7 @@ import { inTime, playing, pause, play } from './replay.js';
 import { goSection, togglePanel, panels, closePanels } from './panels.js';
 import { setDark, fullScreen, leaveToList } from './menu.js';
 import { toggleMini } from './minimap.js';
-import { startStroke, SETTINGS, SMOOTH, tipPredictor } from './ink.js';
+import { startStroke, tipPredictor } from './ink.js';
 import { previewInk, cancelInk } from './live.js';
 import { inkMetrics } from './ink-metrics.js';
 
@@ -97,7 +97,9 @@ const inkC = $<HTMLCanvasElement>('inkC'),
   inkCtx = inkC.getContext('2d')!;
 // Keep finished pen strokes on the overlay during a burst of writing. A camera
 // change or undo can redraw the board sooner, so retire the overlay on actual draw.
-const tip = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+const tip = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+tip.id = 'inkTip';
+tip.setAttribute('fill', 'none');
 tip.setAttribute('stroke-linecap', 'round');
 $('over').append(tip);
 // Both are set for the whole of an ink gesture. The helpers below run only during one.
@@ -108,6 +110,7 @@ let stroke: ReturnType<typeof startStroke> | null = null,
   redrawTimer: number | undefined;
 const wipeInk = () => {
   tip.removeAttribute('stroke');
+  tip.removeAttribute('d');
   inkCtx.setTransform(1, 0, 0, 1, 0, 0);
   inkCtx.clearRect(0, 0, inkC.width, inkC.height);
   painted = 0;
@@ -151,44 +154,35 @@ function drawInk(done = false) {
     inkCtx.fill();
     painted = 1;
   }
-  // Each quadratic ends halfway to the next report. Earlier pieces never need repainting.
-  for (; painted < q.length; painted++) {
-    const i = painted - 1;
+  // Keep the last quadratic in the movable tip until its endpoint is known.
+  // When the filter reaches contact exactly, finish() won't append another point.
+  const atContact = style.x === pts.at(-2) && style.y === pts.at(-1);
+  const end = !done && atContact ? q.length - 2 : q.length - 1;
+  if (done && q.length === 2) {
     inkCtx.beginPath();
-    inkCtx.lineWidth = width * q[i];
-    if (!i) inkCtx.moveTo(X(0), Y(0));
-    else inkCtx.moveTo((X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
-    inkCtx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+    inkCtx.lineWidth = width * q[1];
+    inkCtx.moveTo(X(0), Y(0));
+    inkCtx.lineTo(X(1), Y(1));
     inkCtx.stroke();
   }
-  // The permanent curve stops at a midpoint. Bridge the remaining distance
-  // with a temporary line so the rounded end follows the latest raw report.
-  const i = q.length - 1;
-  if (i) {
-    const x = (X(i - 1) + X(i)) / 2,
-      y = (Y(i - 1) + Y(i)) / 2;
-    const tx = (style.x! - view.cx) * view.z + W / 2,
-      ty = (style.y! - view.cy) * view.z + H / 2;
-    if (done) {
-      inkCtx.beginPath();
-      inkCtx.lineWidth = width * q[i];
-      inkCtx.moveTo(x, y);
-      inkCtx.lineTo(tx, ty);
-      inkCtx.stroke();
-    } else {
-      showTip(x, y, tx, ty, width * q[i]);
-    }
+  for (; painted < end; painted++) {
+    const i = painted;
+    inkCtx.beginPath();
+    inkCtx.lineWidth = width * q[i];
+    if (i === 1) inkCtx.moveTo(X(0), Y(0));
+    else inkCtx.moveTo((X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
+    if (done && i === q.length - 2) inkCtx.quadraticCurveTo(X(i), Y(i), X(i + 1), Y(i + 1));
+    else inkCtx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
+    inkCtx.stroke();
   }
-  if (!done && style.raw) drawRawTip(style.raw);
-}
-function showTip(x: number, y: number, tx: number, ty: number, width: number) {
-  tip.setAttribute('stroke', inkStyle!.color);
-  tip.setAttribute('stroke-width', String(width));
-  tip.setAttribute('opacity', inkC.style.opacity);
-  tip.setAttribute('x1', String(x));
-  tip.setAttribute('y1', String(y));
-  tip.setAttribute('x2', String(tx));
-  tip.setAttribute('y2', String(ty));
+  if (!done) {
+    tip.setAttribute('stroke', style.color);
+    tip.setAttribute('stroke-width', String(width * q[q.length - 1]));
+    tip.setAttribute('opacity', inkC.style.opacity);
+    if (style.raw) drawRawTip(style.raw);
+    else if (!atContact || q.length > 1 || tip.hasAttribute('d'))
+      drawRawTip({ clientX: (style.x! - view.cx) * view.z + W / 2, clientY: (style.y! - view.cy) * view.z + H / 2 });
+  }
 }
 // Raw reports can arrive before pointermove. Only pointermove feeds the saved stroke.
 canvas.addEventListener(
@@ -225,20 +219,18 @@ function predictTip(e: Report) {
       drawRawTip(style.actual!);
     }, 28);
 }
-function drawRawTip(e: Report) {
-  const { pts, q } = stroke!;
-  if (q.length === 1) {
-    showTip(
-      (pts[0] - view.cx) * view.z + W / 2,
-      (pts[1] - view.cy) * view.z + H / 2,
-      e.clientX,
-      e.clientY,
-      (inkStyle!.width * view.z * q[0]) / 128,
-    );
-  } else {
-    tip.setAttribute('x2', String(e.clientX));
-    tip.setAttribute('y2', String(e.clientY));
-  }
+// Continue the canvas curve through its last control point. Raw input and
+// prediction can move the endpoint without repainting any committed ink.
+function drawRawTip({ clientX, clientY }: Pick<Report, 'clientX' | 'clientY'>) {
+  const { pts } = stroke!;
+  const k = Math.min(2 * painted, pts.length - 2),
+    x = (pts[k] - view.cx) * view.z + W / 2,
+    y = (pts[k + 1] - view.cy) * view.z + H / 2;
+  // The first quadratic starts at the initial sample, all others at a midpoint.
+  const weight = k === 2 ? 1 : 0.5;
+  const mx = k ? x + (pts[k - 2] - pts[k]) * view.z * weight : x,
+    my = k ? y + (pts[k - 1] - pts[k + 1]) * view.z * weight : y;
+  tip.setAttribute('d', `M${mx} ${my} Q${x} ${y} ${clientX} ${clientY}`);
 }
 function addSamples(e: PointerEvent) {
   const began = metrics && performance.now();
@@ -368,9 +360,12 @@ function beginInk(e: PointerEvent) {
   painted = 0;
   clearTimeout(redrawTimer);
   if (pendingInk && (view.tool === 'marker' || inkC.style.opacity !== '1')) draw();
+  const pen = view.tool === 'pen' && e.pointerType === 'pen';
+  const leash = leashLength();
   stroke = startStroke({
-    ...SETTINGS,
-    ...(smoothing() && { streamline: SMOOTH }),
+    zoom: view.z,
+    leash,
+    streamline: streamlining(),
     ...(view.tool === 'marker' && { thinning: 0 }),
   });
   const c = view.tool === 'marker' ? (inkColor() & 0xffffff) | 0x5a000000 : inkColor(),
@@ -386,17 +381,18 @@ function beginInk(e: PointerEvent) {
       ? 'rgb(232,235,237)'
       : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
   inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
-  if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
+  if (predict && pen && leash < 100) inkStyle.predict = tipPredictor();
   inkC.style.opacity = view.tool === 'marker' ? '0.35' : '1';
   addSamples(e);
 }
 function finishInk() {
   if (!inkStyle) return;
   const began = metrics && performance.now();
+  const { pts, q } = stroke!.finish();
   drawInk(true);
   tip.removeAttribute('stroke');
-  const { pts, q } = stroke!.finish(),
-    { width, argb, key, group } = inkStyle;
+  tip.removeAttribute('d');
+  const { width, argb, key, group } = inkStyle;
   stroke = inkStyle = null;
   const s = appendStroke(pts, width, argb, 0, 0, q, { key, group });
   record({
@@ -585,7 +581,13 @@ const release = (e: PointerEvent) => {
     }
     return;
   }
-  if (g === 'ink') return finishInk();
+  if (g === 'ink') {
+    if (e.type === 'pointerup' && stroke) {
+      const [x, y] = toWorld(e.clientX, e.clientY);
+      stroke.add(x, y, 0);
+    }
+    return finishInk();
+  }
   if (g === 'move') return commitDrag();
   if (view.editing && g !== 'view') return;
   const now = performance.now();
@@ -684,6 +686,7 @@ addEventListener('keydown', e => {
   // Typing a colour code is not a shortcut. Esc closes an open popover first, natively.
   if ((e.target as Element).matches?.('input:not([type]), input[type=text]')) return;
   if (e.key === 'Escape' && document.querySelector(':popover-open')) return;
+  if ((e.target as Element).matches?.('summary') && (e.key === ' ' || e.key.startsWith('Arrow'))) return;
   const k = e.key,
     mod = e.ctrlKey || e.metaKey;
   if (mod && k.toLowerCase() === 'z' && view.editing) {

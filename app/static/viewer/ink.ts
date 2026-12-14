@@ -24,14 +24,19 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 // Store the same width factors as imported strokes. 128 means nominal width.
-const SETTINGS = { streamline: 0.3, thinning: 0.12 };
-// The smoothing toggle. The line trails the pen further, which irons out hand shake.
-const SMOOTH = 0.72;
-
-// Append once per report. The preview and the saved stroke share these arrays.
-function startStroke({ streamline, thinning } = SETTINGS) {
+interface StrokeOptions {
+  zoom?: number;
+  leash?: number;
+  streamline?: number;
+  thinning?: number;
+}
+function startStroke({ zoom = 1, leash = 0, streamline = 0.3, thinning = 0.12 }: StrokeOptions = {}) {
   const pts: number[] = [],
     q: number[] = [];
+  // A soft leash in screen pixels. Small corrections still move the stroke.
+  // At 100% only the contact endpoints survive.
+  const length = leash / 100;
+  const radius = leash === 100 ? 0 : (24 * length ** 2) / (1 - length) / zoom;
   const t = 0.15 + (1 - streamline) * 0.85;
   let lastX: number | undefined,
     lastY: number | undefined,
@@ -43,34 +48,33 @@ function startStroke({ streamline, thinning } = SETTINGS) {
     lastY = y;
     if (p > 0) pressure = Math.min(1, p);
     const n = pts.length;
+    if (n && leash === 100) return;
     if (n) {
-      x = pts[n - 2] + (x - pts[n - 2]) * t;
-      y = pts[n - 1] + (y - pts[n - 1]) * t;
+      const dx = x - pts[n - 2],
+        dy = y - pts[n - 1];
+      let step = t;
+      if (radius) {
+        const distance = Math.hypot(dx, dy);
+        step *= distance / (distance + radius);
+      }
+      x = pts[n - 2] + dx * step;
+      y = pts[n - 1] + dy * step;
     }
     pts.push(x, y);
     q.push(factor());
   }
   function finish() {
-    // A heavily smoothed line lags behind the pen. Let it glide in instead of jumping to the last report.
-    for (let k = 0; streamline > SETTINGS.streamline && k < 12 && pts.length > 2; k++) {
-      // The loop runs only after reports, so lastX and lastY are set.
-      const x = pts.at(-2)!,
-        y = pts.at(-1)!;
-      if (Math.hypot(lastX! - x, lastY! - y) < 0.05) break;
-      pts.push(x + (lastX! - x) * t, y + (lastY! - y) * t);
+    // Finish the same quadratic the tip displayed, without saving prediction.
+    if (lastX !== undefined && lastY !== undefined && (pts.at(-2) !== lastX || pts.at(-1) !== lastY)) {
+      pts.push(lastX, lastY);
       q.push(factor());
-    }
-    // End at contact, without appending a tapered tail.
-    if (pts.length) {
-      pts[pts.length - 2] = lastX!;
-      pts[pts.length - 1] = lastY!;
     }
     return { pts, q };
   }
   return { pts, q, add, finish };
 }
 
-export { startStroke, SETTINGS, SMOOTH };
+export { startStroke };
 
 // Temporary screen-space tip only. Both event streams can carry the same report.
 interface Report {

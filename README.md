@@ -69,10 +69,13 @@ Airbrush softness and brush textures aren't reproduced. See-through strokes and 
 - **Focus**: show, hide or solo each ink colour and the pasted images. Colours with the same name merge; highlights stay separate from pen ink.
 - **Time machine**: replays strokes by timestamp, with the camera following the pen.
 - **Edit**: pen, marker, select, move, resize, rotate, recolour, duplicate, delete, undo and redo.
-- **Writing tools**: saved widths per tool, a smoothing toggle, a colour wheel with saved colours, and a button that moves
-  the selected strokes to another layer. Holding the S Pen side button or turning the pen to its eraser end erases
-  partially while held; letting go of the button mid-stroke goes back to writing. These settings belong to the device
-  (browser storage), not to the note.
+- **Writing tools** save widths and colours per tool on this device. Choose a Copic swatch, use the HSL triangle
+  or enter a marker code or hex colour. Screen colours approximate [Copic's ink samples](https://copic.jp/en/color/sketch/).
+- **Leash** steadies line work. At 0% it is off. At 100% the pen and marker draw a straight line between touch
+  and release. Under Pen settings, the handwriting filter controls how closely ink follows each movement.
+  The default is 30%. The old Smooth toggle used 72% when enabled.
+- **Layers and erasing** let you move selected strokes to another layer or erase part of a stroke. On pens that
+  report the barrel button, hold it to erase and release it to resume writing.
 - **Minimap, dark paper, full screen, picture export, links to a view, keyboard shortcuts** (press `?`).
 
 Edits are stored in `edits.json` beside the note, as a transform per stroke or image plus hidden items, colour changes and

@@ -45,14 +45,17 @@ def tablet_input(page, note, api, mode):
       report('pointerdown', 320, 220, 32);
       report('pointerdown', 300, 180);
       report('pointerrawupdate', 320, 180);
-      window.firstTip = document.querySelector('#over line').getAttribute('x2');
+      const tip = document.querySelector('#inkTip');
+      window.firstTip = tip.hasAttribute('d') ? tip.getPointAtLength(tip.getTotalLength()).x : null;
       report('pointerdown', 380, 240, 33);
       report('pointermove', 500, 180, 31, 1, [340, 380, 420, 460, 500]);
       report('pointerrawupdate', 540, 180);
       report('pointerup', 380, 240, 33, 0);
     }""")
-    assert page.evaluate('window.firstTip') == ('320' if mode == 'raw' else None)
-    assert float(page.locator('#over line').get_attribute('x2')) == (540 if mode == 'raw' else 500)
+    assert page.evaluate('window.firstTip') == (320 if mode == 'raw' else None)
+    assert page.locator('#inkTip').evaluate('t => t.getPointAtLength(t.getTotalLength()).x') == (
+        540 if mode == 'raw' else 500
+    )
     page.wait_for_function("""() => {
       const c = document.querySelector('#inkC');
       return c.getContext('2d').getImageData(370, 180, 1, 1).data[3] > 0;
@@ -65,10 +68,10 @@ def tablet_input(page, note, api, mode):
     page.wait_for_function("() => document.querySelector('#inkHud')?.textContent.includes('pen up ')")
     assert 'raw 2 ·' in page.locator('#inkHud').inner_text()
     # The WebGL board takes over after the pause.
-    page.wait_for_function("""() => !document.querySelector('#over line').hasAttribute('stroke') &&
+    page.wait_for_function("""() => !document.querySelector('#inkTip').hasAttribute('stroke') &&
         document.querySelector('#inkC').getContext('2d').getImageData(370, 180, 1, 1).data[3] === 0""")
     ink = api.get(note + 'edits.json').json()['ink']
-    assert len(ink) == 1 and len(ink[0]['p']) == 12 and 'q' not in ink, ink
+    assert len(ink) == 1 and len(ink[0]['p']) == 14 and 'q' not in ink[0], ink
     if mode == 'raw':
         with page.expect_response(lambda r: r.request.method == 'PUT'):
             page.click('#undo')
@@ -185,7 +188,8 @@ def pressure_curve(page, note, api, mode=None):
             send('pointerrawupdate', i);
             send('pointermove', i);
           }
-          const end = +document.querySelector('#over line').getAttribute('x2');
+          const tip = document.querySelector('#inkTip');
+          const end = tip.getPointAtLength(tip.getTotalLength()).x;
           send('pointerup', 12);
           return end;
         }""")
@@ -202,10 +206,71 @@ def pressure_curve(page, note, api, mode=None):
     else:
         assert abs(tip - 348) < 0.001, tip
     ink = api.get(note + 'edits.json').json()['ink']
-    assert len(ink) == 1 and len(ink[0]['p']) == 26 and len(set(ink[0]['q'])) > 5
+    assert len(ink) == 1 and len(ink[0]['p']) == 28 and len(set(ink[0]['q'])) > 5
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
     return ink[0]['p'], ink[0]['q'], ink[0]['w']
+
+
+def stroke_handoff(page, note, api):
+    """Both WebGL passes must follow the midpoint curve, even with alternating pen jitter."""
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        deviation = page.evaluate("""async () => {
+          const g = await import('/static/viewer/geometry.js');
+          const d = await import('/static/viewer/document.js');
+          __viewer.jump(1000, 1000, .3);
+          const send = (type, i) => document.querySelector('#c').dispatchEvent(new PointerEvent(type, {
+            pointerId: 55, pointerType: 'pen', buttons: type === 'pointerup' ? 0 : 1,
+            clientX: 240 + 3*i, clientY: 240 + (i%2 ? 1.5 : -1.5), pressure: .5
+          }));
+          send('pointerdown', 0);
+          for (let i = 1; i <= 80; i++) send('pointermove', i);
+          send('pointerup', 80);
+          const s = d.strokeCount() - 1;
+          return [g.rangeMain, g.rangeLite].map(ranges => {
+            const [start, count] = ranges[s];
+            let worst = 0;
+            for (let i = start; i < start + count; i++) {
+              const x = (g.data[i*d.STRIDE] - 1000)*.3 + innerWidth/2;
+              const y = (g.data[i*d.STRIDE+1] - 1000)*.3 + innerHeight/2;
+              if (x > 300 && x < 450) worst = Math.max(worst, Math.abs(y - 240));
+            }
+            return worst;
+          });
+        }""")
+    # At steady state each quadratic peaks halfway between the centre and its control point.
+    assert all(0.35 < peak < 0.5 for peak in deviation), deviation
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+
+    # Zero filtering leaves the last sample at contact. The three-point curve
+    # crosses (375, 325), with no leftover midpoint arc at (400, 350).
+    page.click('#smooth')
+    page.click('#smoothing summary')
+    page.locator('#response').fill('0')
+    page.keyboard.press('Escape')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        pixels = page.evaluate("""() => {
+          __viewer.jump(1000, 1000, 1);
+          const send = (type, x, y) => document.querySelector('#c').dispatchEvent(new PointerEvent(type, {
+            pointerId: 55, pointerType: 'pen', buttons: type === 'pointerup' ? 0 : 1,
+            clientX: x, clientY: y, pressure: .5
+          }));
+          send('pointerdown', 300, 300);
+          send('pointermove', 400, 300);
+          send('pointermove', 400, 400);
+          send('pointerup', 400, 400);
+          const ctx = document.querySelector('#inkC').getContext('2d');
+          return [[375,325],[400,350]].map(([x,y]) => ctx.getImageData(x,y,1,1).data[3]);
+        }""")
+    assert pixels[0] > 0 and pixels[1] == 0, pixels
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    page.evaluate("localStorage.removeItem('penResponse')")
 
 
 def writing_tools(page, note, api):
@@ -260,29 +325,73 @@ def writing_tools(page, note, api):
     assert page.inner_text('#sizeValue') == '1.5 mm'
     page.click('#presets >> text=3.7')
     page.click('#wheelButton')
+    assert page.get_attribute('#copic', 'aria-pressed') == 'true'
+    mid = page.locator('#fan').bounding_box()['height'] / 2
+    page.mouse.click(586, mid)
+    assert page.inner_text('#colorCode') == 'B24' and page.input_value('#hex') == '#65a4fb'
+    # Rotate one spoke clockwise. Only the next tap should change the pen.
+    page.mouse.move(586, mid)
+    page.mouse.down()
+    page.mouse.move(584, mid + 46, steps=4)
+    page.mouse.up()
+    assert page.inner_text('#colorCode') == 'B24'
+    page.mouse.click(586, mid)
+    assert page.inner_text('#colorCode') == 'B12'
+    page.click('#fanDone')
+    assert not page.is_visible('#fan')
+    page.click('#wheelButton')
+    page.fill('#hex', 'R29')
+    page.press('#hex', 'Enter')
+    assert page.inner_text('#colorCode') == 'R29'
     page.fill('#hex', '#ff8800')
     page.press('#hex', 'Enter')
     page.click('#keepColor')
     page.evaluate("document.getElementById('colors').hidePopover()")
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     page.click('#smooth')
-    assert page.get_attribute('#smooth', 'aria-pressed') == 'true'
+    page.focus('#smoothing summary')
+    page.keyboard.press('Space')
+    assert page.is_visible('#response')
+    for shortcut in ('v', 'r', 'e'):
+        page.keyboard.press(shortcut)
+        assert not page.locator('#smoothing:popover-open').count()
+        if shortcut == 'e':
+            page.click('#pick')
+        page.click('[data-tool=pen]')
+        page.click('#smooth')
+    assert page.input_value('#response') == '30'
+    page.locator('#response').fill('72')
+    assert page.input_value('#strength') == '0'
+    page.locator('#strength').fill('100')
+    assert page.input_value('#response') == '72'
+    assert page.inner_text('#smooth') == 'Leash 100%'
+    page.keyboard.press('Escape')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        pen(page, [(350, 200, 0.2), (550, 200, 0.9)])
+        pen(page, [(350, 200, 0.2), (450, 320, 0.5), (550, 200, 0.9)])
     state = api.get(note + 'edits.json').json()
     stroke = state['ink'][-1]
+    assert len(stroke['p']) == 4 and stroke['p'][1] == stroke['p'][3], stroke
     assert stroke['w'] == 3.7 and state['layers'][stroke['layer']] == 'Practice'
     assert stroke['c'] == 0xFF0088FF, hex(stroke['c'])
     page.reload()
     page.wait_for_selector('#c.ready')
     page.click('#pick')
     page.click('[data-tool=pen]')
-    assert page.inner_text('.preset.on') == '3.7' and page.get_attribute('#smooth', 'aria-pressed') == 'true'
+    assert page.inner_text('.preset.on') == '3.7' and page.inner_text('#smooth') == 'Leash 100%'
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     # The left of the hue ring is cyan, at the saved colour's full shade.
     page.click('#wheelButton')
+    copic_size = page.locator('#fan').bounding_box()['width']
+    page.click('#hsl')
     box = page.locator('#wheel').bounding_box()
-    page.mouse.click(box['x'] + 13, box['y'] + box['height'] / 2)
+    assert copic_size >= 600 and box['width'] <= 280
+    # The base of the triangle runs from white to black. Drag to its midpoint.
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] * 0.70)
+    page.mouse.up()
+    assert page.input_value('#hex') == '#808080'
+    page.mouse.click(box['x'] + box['width'] * 0.05, box['y'] + box['height'] / 2)
     page.evaluate("document.getElementById('colors').hidePopover()")
     style = page.get_attribute('#wheelButton', 'style')
     assert style.replace(' ', '') == '--now:rgb(0,255,255);', style
@@ -671,6 +780,7 @@ def exercise(browser, url):
     tablet.close()
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
+    stroke_handoff(page, upload(10), api)
     writing_tools(page, upload(10), api)
     narrow_strip(browser, url, upload(10))
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
