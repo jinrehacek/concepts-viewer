@@ -21,9 +21,11 @@ const limits: Record<string, number> = { pen: 20, marker: 80, eraser: 100 };
 const MAX_PRESETS = 5;
 const presets: Record<string, number[]> = { pen: [1.5, 3, 5.2], marker: [8, 15, 30] };
 const size = $<HTMLInputElement>('size');
+const strength = $<HTMLInputElement>('strength');
+const savedSmooth = read('smooth', 0);
+strength.value = String(savedSmooth === true ? 25 : typeof savedSmooth === 'number' ? savedSmooth : 0);
 let tool: string,
-  whole = false,
-  smooth = !!read('smooth', false);
+  whole = false;
 for (const name of Object.keys(sizes)) {
   const saved = read('width:' + name);
   if (saved >= 0.2 && saved <= limits[name]) sizes[name] = saved;
@@ -35,7 +37,7 @@ for (const name of Object.keys(presets)) {
 }
 export const inkWidth = (name: string) => sizes[name];
 export const wholeStroke = () => whole;
-export const smoothing = () => smooth;
+export const smoothing = () => strength.valueAsNumber;
 const round = (w: number) => Math.round(w * 10) / 10;
 function showValue() {
   $<HTMLOutputElement>('sizeValue').value = tool === 'eraser' ? sizes[tool] + ' px' : sizes[tool].toFixed(1) + ' mm';
@@ -107,12 +109,14 @@ $('keepWidth').onclick = () => {
   renderPresets();
 };
 const showSmooth = () => {
-  $('smooth').classList.toggle('on', smooth);
-  $('smooth').setAttribute('aria-pressed', String(smooth));
+  const value = strength.value + '%';
+  $('smooth').classList.toggle('on', smoothing() > 0);
+  $('smooth').textContent = smoothing() ? 'Smooth ' + value : 'Smooth';
+  $('smoothValue').textContent = value;
+  strength.setAttribute('aria-valuetext', smoothing() === 100 ? '100%, straight line' : value);
 };
-$('smooth').onclick = () => {
-  smooth = !smooth;
-  write('smooth', smooth);
+strength.oninput = () => {
+  write('smooth', smoothing());
   showSmooth();
 };
 showSmooth();

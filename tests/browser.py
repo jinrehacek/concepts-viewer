@@ -45,14 +45,17 @@ def tablet_input(page, note, api, mode):
       report('pointerdown', 320, 220, 32);
       report('pointerdown', 300, 180);
       report('pointerrawupdate', 320, 180);
-      window.firstTip = document.querySelector('#over line').getAttribute('x2');
+      const tip = document.querySelector('#inkTip');
+      window.firstTip = tip.hasAttribute('d') ? tip.getPointAtLength(tip.getTotalLength()).x : null;
       report('pointerdown', 380, 240, 33);
       report('pointermove', 500, 180, 31, 1, [340, 380, 420, 460, 500]);
       report('pointerrawupdate', 540, 180);
       report('pointerup', 380, 240, 33, 0);
     }""")
-    assert page.evaluate('window.firstTip') == ('320' if mode == 'raw' else None)
-    assert float(page.locator('#over line').get_attribute('x2')) == (540 if mode == 'raw' else 500)
+    assert page.evaluate('window.firstTip') == (320 if mode == 'raw' else None)
+    assert page.locator('#inkTip').evaluate('t => t.getPointAtLength(t.getTotalLength()).x') == (
+        540 if mode == 'raw' else 500
+    )
     page.wait_for_function("""() => {
       const c = document.querySelector('#inkC');
       return c.getContext('2d').getImageData(370, 180, 1, 1).data[3] > 0;
@@ -65,10 +68,10 @@ def tablet_input(page, note, api, mode):
     page.wait_for_function("() => document.querySelector('#inkHud')?.textContent.includes('pen up ')")
     assert 'raw 2 ·' in page.locator('#inkHud').inner_text()
     # The WebGL board takes over after the pause.
-    page.wait_for_function("""() => !document.querySelector('#over line').hasAttribute('stroke') &&
+    page.wait_for_function("""() => !document.querySelector('#inkTip').hasAttribute('stroke') &&
         document.querySelector('#inkC').getContext('2d').getImageData(370, 180, 1, 1).data[3] === 0""")
     ink = api.get(note + 'edits.json').json()['ink']
-    assert len(ink) == 1 and len(ink[0]['p']) == 12 and 'q' not in ink, ink
+    assert len(ink) == 1 and len(ink[0]['p']) == 14 and 'q' not in ink[0], ink
     if mode == 'raw':
         with page.expect_response(lambda r: r.request.method == 'PUT'):
             page.click('#undo')
@@ -185,7 +188,8 @@ def pressure_curve(page, note, api, mode=None):
             send('pointerrawupdate', i);
             send('pointermove', i);
           }
-          const end = +document.querySelector('#over line').getAttribute('x2');
+          const tip = document.querySelector('#inkTip');
+          const end = tip.getPointAtLength(tip.getTotalLength()).x;
           send('pointerup', 12);
           return end;
         }""")
@@ -202,7 +206,7 @@ def pressure_curve(page, note, api, mode=None):
     else:
         assert abs(tip - 348) < 0.001, tip
     ink = api.get(note + 'edits.json').json()['ink']
-    assert len(ink) == 1 and len(ink[0]['p']) == 26 and len(set(ink[0]['q'])) > 5
+    assert len(ink) == 1 and len(ink[0]['p']) == 28 and len(set(ink[0]['q'])) > 5
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
     return ink[0]['p'], ink[0]['q'], ink[0]['w']
@@ -266,18 +270,21 @@ def writing_tools(page, note, api):
     page.evaluate("document.getElementById('colors').hidePopover()")
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     page.click('#smooth')
-    assert page.get_attribute('#smooth', 'aria-pressed') == 'true'
+    page.locator('#strength').fill('100')
+    assert page.inner_text('#smooth') == 'Smooth 100%'
+    page.keyboard.press('Escape')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        pen(page, [(350, 200, 0.2), (550, 200, 0.9)])
+        pen(page, [(350, 200, 0.2), (450, 320, 0.5), (550, 200, 0.9)])
     state = api.get(note + 'edits.json').json()
     stroke = state['ink'][-1]
+    assert len(stroke['p']) == 4 and stroke['p'][1] == stroke['p'][3], stroke
     assert stroke['w'] == 3.7 and state['layers'][stroke['layer']] == 'Practice'
     assert stroke['c'] == 0xFF0088FF, hex(stroke['c'])
     page.reload()
     page.wait_for_selector('#c.ready')
     page.click('#pick')
     page.click('[data-tool=pen]')
-    assert page.inner_text('.preset.on') == '3.7' and page.get_attribute('#smooth', 'aria-pressed') == 'true'
+    assert page.inner_text('.preset.on') == '3.7' and page.inner_text('#smooth') == 'Smooth 100%'
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     # The left of the hue ring is cyan, at the saved colour's full shade.
     page.click('#wheelButton')

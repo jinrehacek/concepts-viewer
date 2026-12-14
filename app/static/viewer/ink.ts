@@ -24,17 +24,25 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 // Store the same width factors as imported strokes. 128 means nominal width.
-const SETTINGS = { streamline: 0.3, thinning: 0.12 };
-// The smoothing toggle. The line trails the pen further, which irons out hand shake.
-const SMOOTH = 0.72;
-
-// Append once per report. The preview and the saved stroke share these arrays.
-function startStroke({ streamline, thinning } = SETTINGS) {
+interface StrokeOptions {
+  pen?: boolean;
+  zoom?: number;
+  smooth?: number;
+  thinning?: number;
+}
+function startStroke({ pen = false, zoom = 1, smooth = 0, thinning = 0.12 }: StrokeOptions = {}) {
   const pts: number[] = [],
     q: number[] = [];
+  // tldraw uses 0.62 for stylus input. Keep lighter filtering for other tools.
+  const streamline = pen ? 0.62 : 0.3;
+  // Pull the line behind the nib by a screen-space radius. At 100% only
+  // the start stays fixed, so the temporary tip becomes a straight ruler.
+  const radius = smooth === 100 ? Infinity : (8 * smooth) / (100 - smooth) / zoom;
   const t = 0.15 + (1 - streamline) * 0.85;
   let lastX: number | undefined,
     lastY: number | undefined,
+    anchorX = 0,
+    anchorY = 0,
     pressure = 0.5;
   const factor = () => Math.round(128 * (1 + thinning * (2 * pressure - 1)));
   function add(x: number, y: number, p: number) {
@@ -43,34 +51,37 @@ function startStroke({ streamline, thinning } = SETTINGS) {
     lastY = y;
     if (p > 0) pressure = Math.min(1, p);
     const n = pts.length;
+    // Subpixel reports still update the tip and the final contact point.
+    if (pen && n && Math.hypot(x - anchorX, y - anchorY) * zoom < 1) return;
+    anchorX = x;
+    anchorY = y;
     if (n) {
-      x = pts[n - 2] + (x - pts[n - 2]) * t;
-      y = pts[n - 1] + (y - pts[n - 1]) * t;
+      const dx = x - pts[n - 2],
+        dy = y - pts[n - 1];
+      let step = t;
+      if (radius) {
+        const distance = Math.hypot(dx, dy);
+        if (distance <= radius) return;
+        step *= 1 - radius / distance;
+      }
+      x = pts[n - 2] + dx * step;
+      y = pts[n - 1] + dy * step;
     }
     pts.push(x, y);
     q.push(factor());
   }
   function finish() {
-    // A heavily smoothed line lags behind the pen. Let it glide in instead of jumping to the last report.
-    for (let k = 0; streamline > SETTINGS.streamline && k < 12 && pts.length > 2; k++) {
-      // The loop runs only after reports, so lastX and lastY are set.
-      const x = pts.at(-2)!,
-        y = pts.at(-1)!;
-      if (Math.hypot(lastX! - x, lastY! - y) < 0.05) break;
-      pts.push(x + (lastX! - x) * t, y + (lastY! - y) * t);
+    // Finish the same quadratic the tip displayed, without saving prediction.
+    if (lastX !== undefined && lastY !== undefined && (pts.at(-2) !== lastX || pts.at(-1) !== lastY)) {
+      pts.push(lastX, lastY);
       q.push(factor());
-    }
-    // End at contact, without appending a tapered tail.
-    if (pts.length) {
-      pts[pts.length - 2] = lastX!;
-      pts[pts.length - 1] = lastY!;
     }
     return { pts, q };
   }
   return { pts, q, add, finish };
 }
 
-export { startStroke, SETTINGS, SMOOTH };
+export { startStroke };
 
 // Temporary screen-space tip only. Both event streams can carry the same report.
 interface Report {

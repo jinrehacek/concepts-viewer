@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startStroke, tipPredictor, SETTINGS, SMOOTH } from '../app/static/viewer/ink.ts';
+import { startStroke, tipPredictor } from '../app/static/viewer/ink.ts';
 
 function shapeStroke(samples, settings) {
   const stroke = startStroke(settings);
@@ -54,15 +54,15 @@ test('missing pressure and speed changes never taper the stroke', () => {
     [10, 0, 0.7],
     [50, 0, 0],
   ]);
-  assert.equal(q.length, 3);
+  assert.equal(q.length, 4);
   assert.equal(q[2], q[1]);
-  assert.equal(pts[4], 50);
+  assert.equal(pts.at(-2), 50);
 });
 
 test('no thinning keeps the width flat', () => {
   const { q } = shapeStroke(
     circle(80, t => t),
-    { streamline: 0.5, thinning: 0 },
+    { smooth: 50, thinning: 0 },
   );
   assert.deepEqual(new Set(q), new Set([128]));
 });
@@ -146,15 +146,48 @@ test('overlapping passes, returns and dots', () => {
 
 test('smoothing irons out a shaky line and still ends at the pen', () => {
   const shaky = Array.from({ length: 80 }, (_, i) => [i * 4, i % 2 ? 3 : -3, 0.5]);
-  const wobble = ({ pts }) => Math.max(...pts.filter((_, k) => k % 2 && k > 20 && k < pts.length - 20).map(Math.abs));
-  const plain = shapeStroke(shaky),
-    smooth = shapeStroke(shaky, { ...SETTINGS, streamline: SMOOTH });
+  // Measure the zigzag between reports, excluding the initial pull and final contact.
+  const wobble = ({ pts }) => {
+    let worst = 0;
+    for (let i = 21; i < pts.length - 2; i += 2) worst = Math.max(worst, Math.abs(pts[i] - pts[i - 2]));
+    return worst;
+  };
+  const plain = shapeStroke(shaky, { pen: true }),
+    smooth = shapeStroke(shaky, { pen: true, smooth: 60 });
   assert.ok(wobble(smooth) < wobble(plain) / 2, `${wobble(smooth)} vs ${wobble(plain)}`);
   assert.deepEqual(smooth.pts.slice(-2), shaky.at(-1).slice(0, 2));
   assert.equal(smooth.q.length * 2, smooth.pts.length);
-  // The tail glides in rather than jumping the last gap.
-  const gaps = [];
-  for (let k = smooth.pts.length - 2; k > smooth.pts.length - 8; k -= 2)
-    gaps.push(Math.hypot(smooth.pts[k] - smooth.pts[k - 2], smooth.pts[k + 1] - smooth.pts[k - 1]));
-  assert.ok(Math.max(...gaps) < 4, gaps.join());
+});
+
+test('stylus filtering ignores subpixel jitter but keeps the last contact and pressure', () => {
+  const stroke = startStroke({ pen: true, zoom: 2 });
+  stroke.add(0, 0, 0.5);
+  stroke.add(0.4, 0, 0.1);
+  assert.deepEqual(stroke.pts, [0, 0]);
+  stroke.add(1, 0, 0.5);
+  assert.ok(Math.abs(stroke.pts[2] - 0.473) < 1e-8);
+  stroke.add(1.2, 0, 1);
+  const { pts, q } = stroke.finish();
+  assert.deepEqual(pts.slice(-2), [1.2, 0]);
+  assert.deepEqual(q, [128, 128, 143]);
+});
+
+test('smoothing is measured on screen and reaches a straight line at 100%', () => {
+  const samples = [
+    [0, 0, 0.5],
+    [40, 100, 1],
+    [80, 0, 0.5],
+  ];
+  const draw = (smooth, zoom = 1) =>
+    shapeStroke(
+      samples.map(([x, y, p]) => [x / zoom, y / zoom, p]),
+      { pen: true, smooth, zoom },
+    ).pts;
+  assert.ok(draw(0)[3] > draw(50)[3] && draw(50)[3] > draw(90)[3]);
+  assert.deepEqual(
+    draw(90, 4).map(x => x * 4),
+    draw(90),
+  );
+  assert.deepEqual(draw(100), [0, 0, 80, 0]);
+  assert.deepEqual(shapeStroke([...samples, samples[0]], { smooth: 100 }).pts, [0, 0]);
 });
