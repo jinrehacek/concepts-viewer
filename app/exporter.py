@@ -1,8 +1,17 @@
 """Convert a decoded drawing to viewer assets."""
-import gzip, hashlib, io, json, math, os, re, struct, uuid
+
+import gzip
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import struct
 from array import array
 
 import pypdfium2 as pdfium
+
 from concepts import ConceptsError, decode, open_archive, read_member
 
 FORMAT = 7  # bump when notes.bin or notes.json change; stored notes rebuild from their source on start
@@ -31,7 +40,10 @@ def page_sizes(images):
     # Pages are about A4, so a page with longest side L holds about L * L / sqrt(2) pixels.
     total = sum(px * px / math.sqrt(2) for px, _ in want.values())
     shrink = min(1.0, math.sqrt(PDF_BUDGET_PX / total)) if total else 1.0
-    return {name: round(max(px * shrink, min(px, PDF_FLOOR_PX, max(PDF_MIN_PX, units)))) for name, (px, units) in want.items()}
+    return {
+        name: round(max(px * shrink, min(px, PDF_FLOOR_PX, max(PDF_MIN_PX, units))))
+        for name, (px, units) in want.items()
+    }
 
 
 def render_page(z, docs, im, size, out):
@@ -81,7 +93,16 @@ def write_assets(path, title, out, z, note):
     os.makedirs(f'{out}/images')
     known = [s['time'] for s in note.strokes if s['time']] + [im['time'] for im in note.images if im['time']]
     t0 = min(known) if known else 0
-    widths, colors, counts, flags, dashes, times, pts, scales = (array('f'), array('I'), array('I'), array('I'), array('f'), array('f'), array('f'), array('B'))
+    widths, colors, counts, flags, dashes, times, pts, scales = (
+        array('f'),
+        array('I'),
+        array('I'),
+        array('I'),
+        array('f'),
+        array('f'),
+        array('f'),
+        array('B'),
+    )
     x0 = y0 = math.inf
     x1 = y1 = -math.inf
     for s in note.strokes:
@@ -113,17 +134,44 @@ def write_assets(path, title, out, z, note):
             pdf_pages += 1
         for x, y in im['quad']:
             x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
-        images.append(dict(layer=im['layer'], src=f'images/{name}', quad=[[round(v, 2) for v in p] for p in im['quad']], uv=im['uv'], t=(im['time'] or t0) - t0))
+        images.append(
+            dict(
+                layer=im['layer'],
+                src=f'images/{name}',
+                quad=[[round(v, 2) for v in p] for p in im['quad']],
+                uv=im['uv'],
+                t=(im['time'] or t0) - t0,
+            )
+        )
 
-    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts, scales))
+    blob = struct.pack('<II', len(note.strokes), len(pts) // 2) + b''.join(
+        a.tobytes() for a in (widths, colors, counts, flags, dashes, times, pts, scales)
+    )
     with open(f'{out}/notes.bin', 'wb') as f:
         f.write(blob)
     with open(f'{out}/notes.bin.gz', 'wb') as f:
         f.write(gzip.compress(blob, 6))
-    manifest = dict(format=FORMAT, layers=note.layers, id=ident, title=title, bg=bg, bounds=[x0, y0, x1, y1], images=images, t0=t0,
-                    fingerprint=hashlib.sha256(read_member(z, 'tree.pack')).hexdigest(), modified=meta.get('modificationTime'),
-                    stats=dict(strokes=len(note.strokes), points=len(pts) // 2, images=len(images),
-                               skipped=note.skipped, pdfPages=pdf_pages, pdfMissing=note.pdf_missing, hiddenLayers=note.hidden_layers))
+    manifest = dict(
+        format=FORMAT,
+        layers=note.layers,
+        id=ident,
+        title=title,
+        bg=bg,
+        bounds=[x0, y0, x1, y1],
+        images=images,
+        t0=t0,
+        fingerprint=hashlib.sha256(read_member(z, 'tree.pack')).hexdigest(),
+        modified=meta.get('modificationTime'),
+        stats=dict(
+            strokes=len(note.strokes),
+            points=len(pts) // 2,
+            images=len(images),
+            skipped=note.skipped,
+            pdfPages=pdf_pages,
+            pdfMissing=note.pdf_missing,
+            hiddenLayers=note.hidden_layers,
+        ),
+    )
     with open(f'{out}/notes.json', 'w') as f:
         json.dump(manifest, f, separators=(',', ':'))
     return ident

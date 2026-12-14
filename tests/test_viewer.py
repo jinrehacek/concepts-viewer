@@ -1,14 +1,14 @@
 import io
 import json
 import os
-from pathlib import Path
 import struct
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
 import uuid
 import zipfile
+from pathlib import Path
+from unittest.mock import patch
 
 import msgpack
 
@@ -16,7 +16,6 @@ import concepts
 import edits
 import exporter
 import storage
-
 
 IDENT = '12345678-1234-1234-1234-123456789abc'
 
@@ -33,7 +32,7 @@ def drawing(x=10, layered=False):
         # away from existing edits when an older drawing is rebuilt.
         layer[1][2] = 'Writing'
         uid = msgpack.ExtType(5, uuid.UUID(IDENT).bytes)
-        lower = [1, [4, uid, 'Draft', None, None, True, False, .5], [[0, [0, stroke]]]]
+        lower = [1, [4, uid, 'Draft', None, None, True, False, 0.5], [[0, [0, stroke]]]]
         empty = [1, [4, None, None, None, None, False, True, 1], []]
         layers = [lower, layer, empty]
     tree = [None, [None] * 4 + [layers]]
@@ -87,13 +86,11 @@ class Notes(unittest.TestCase):
         exporter.export(path, 'Layer test', out)
         manifest = json.loads((out / 'notes.json').read_text())
         draft, writing, empty = manifest['layers']
-        self.assertEqual(draft, dict(id=IDENT, name='Draft', visible=False, locked=True,
-                                     opacity=.5, start=1, count=1))
+        self.assertEqual(draft, dict(id=IDENT, name='Draft', visible=False, locked=True, opacity=0.5, start=1, count=1))
         self.assertEqual((writing['name'], writing['start'], writing['count']), ('Writing', 0, 1))
         self.assertEqual((empty['name'], empty['count']), ('Layer 3', 0))
         self.assertEqual(manifest['stats']['hiddenLayers'], 1)
-        self.assertEqual(struct.unpack_from('<2I', (out / 'notes.bin').read_bytes(), 16),
-                         (0xff000000, 0x80000000))
+        self.assertEqual(struct.unpack_from('<2I', (out / 'notes.bin').read_bytes(), 16), (0xFF000000, 0x80000000))
 
     def test_repeated_save_then_undo_after_merge(self):
         self.save(ink('a'), 0)
@@ -118,7 +115,7 @@ class Notes(unittest.TestCase):
         with self.assertRaises(edits.Conflict):
             self.save(ink('b'), 1)
         self.assertEqual(edits.read_edits(self.target), {})
-        old, = Path(storage.ARCHIVE).iterdir()
+        (old,) = Path(storage.ARCHIVE).iterdir()
         self.assertEqual(edits.read_edits(old)['ink'], ink('a')['ink'])
         self.assertTrue((old / 'history/1.json').exists())
         self.assertEqual((old / 'source.concepts').read_bytes()[:2], b'PK')
@@ -135,10 +132,12 @@ class Notes(unittest.TestCase):
     def test_swap_failure(self):
         built = self.build(50)
         rename = os.rename
+
         def fail(src, dest):
             if src == built:
                 raise OSError('simulated installation failure')
             rename(src, dest)
+
         with patch('os.rename', fail), self.assertRaises(OSError):
             storage.install(IDENT, built)
         self.assertTrue((self.target / 'source.concepts').exists())
@@ -196,6 +195,7 @@ class Notes(unittest.TestCase):
     def test_save_waiting_for_install_checks_new_drawing(self):
         built = self.build(60)
         from concurrent.futures import ThreadPoolExecutor
+
         with ThreadPoolExecutor() as pool, patch.object(storage, 'edits_lock', threading.RLock()) as lock:
             with patch.object(edits, 'edits_lock', lock), lock:
                 future = pool.submit(self.save, ink('a'), 0)

@@ -2,6 +2,7 @@
 
 Viewers also share where they are looking, so others can follow them. Each socket's latest view is kept and
 sent to newcomers. Views only go to sockets that sent one, since older viewers don't understand them."""
+
 import json
 import math
 import queue
@@ -52,9 +53,18 @@ def finite(values):
 def look(data, peer):
     view, viewer, name, follow = data['view'], data['viewer'], data.get('name', ''), data.get('follow')
     secret = data.get('secret')
-    if (not isinstance(view, list) or len(view) != 4 or not finite(view) or view[2] <= 0 or view[3] <= 0
-            or not valid_id(viewer) or not isinstance(name, str) or len(name) > 40
-            or (follow is not None and not valid_id(follow)) or (secret is not None and not valid_id(secret))):
+    if (
+        not isinstance(view, list)
+        or len(view) != 4
+        or not finite(view)
+        or view[2] <= 0
+        or view[3] <= 0
+        or not valid_id(viewer)
+        or not isinstance(name, str)
+        or len(name) > 40
+        or (follow is not None and not valid_id(follow))
+        or (secret is not None and not valid_id(secret))
+    ):
         raise ValueError
     return dict(peer=peer, view=view, viewer=viewer, name=name, follow=follow, secret=secret)
 
@@ -113,9 +123,16 @@ def preview(raw, peer):
     if data.get('cancel'):
         return dict(message, cancel=True)
     p, w, c = data['p'], data['w'], data['c']
-    if (not isinstance(p, list) or not 2 <= len(p) <= 512 or len(p) % 2 or not finite(p)
-            or type(w) not in (float, int) or not 0 < w <= 10000
-            or type(c) is not int or not 0 <= c <= 0xffffffff):
+    if (
+        not isinstance(p, list)
+        or not 2 <= len(p) <= 512
+        or len(p) % 2
+        or not finite(p)
+        or type(w) not in (float, int)
+        or not 0 < w <= 10000
+        or type(c) is not int
+        or not 0 <= c <= 0xFFFFFFFF
+    ):
         raise ValueError
     return dict(message, p=p, w=w, c=c)
 

@@ -1,0 +1,32 @@
+[project]
+name = "concepts-viewer"
+version = "0.1.0"
+description = "Read Concepts notes in the browser as sharp vector strokes."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "msgpack>=1.1.2",
+    "pillow>=13.0.0",
+    "pypdfium2>=5.15.2",
+    "websockets>=15.0.1",
+]
+
+[dependency-groups]
+dev = [
+    "playwright",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+src = ["app", "tests"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E741"]  # single-letter names like l are matrix entries in concepts.py

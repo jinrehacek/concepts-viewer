@@ -9,9 +9,28 @@ Runs on `server` from `~/Serving/concepts-viewer`. Notes live in `data/` there, 
 config; uploaded files are converted, so keep your originals. Uploading a file again updates the note and keeps its link. A note is matched by the drawing's
 Concepts identifier and the file name, because Concepts keeps the identifier when a drawing is duplicated.
 
+## Develop
+
+The server is Python, managed with uv. The browser code is strict TypeScript in `app/static`. esbuild compiles each
+`.ts` file to a `.js` file beside it, and git ignores those.
+
+    uv sync && npm ci
+    npm run watch                          # recompiles on save
+    DATA_DIR=data uv run python app/server.py   # http://localhost:8000
+
+Before pushing, run what CI runs:
+
+    uv run ruff format --check . && uv run ruff check .
+    npm run check                          # Biome, then tsc
+    PYTHONPATH=app uv run python -m unittest discover -s tests
+    node --test tests/queue.mjs tests/ink.mjs
+    npm run build && PYTHONPATH=app uv run python tests/browser.py
+
+Biome doesn't sort imports. Module order matters here, because the viewer's modules set up the page as they load.
+
 ## Deploy
 
-    rsync -a --delete --exclude data --exclude __pycache__ ./ server:Serving/concepts-viewer/
+    rsync -a --delete --exclude data --exclude __pycache__ --exclude node_modules --exclude .venv ./ server:Serving/concepts-viewer/
     ssh server 'cd ~/Serving/concepts-viewer && docker compose up -d --build'
 
 Tailscale Serve was set once, and persists:

@@ -1,5 +1,9 @@
 """Revision-aware saves shared by all transports."""
-import json, math, os, re
+
+import json
+import math
+import os
+import re
 
 from storage import edits_lock, write_json
 
@@ -8,10 +12,12 @@ KEEP_REVISIONS = 50  # past edit states kept per note, in history/, to merge sav
 
 def clean_edits(edits):
     """Normalize known fields and retain stroke metadata from newer viewers."""
+
     def matrix(v):
         if len(v) not in (2, 6):
             raise ValueError
         return [float(x) for x in v]
+
     clean = {kind: {str(int(k)): matrix(v) for k, v in edits.get(kind, {}).items()} for kind in ('strokes', 'images')}
     clean['hidden'] = sorted({int(x) for x in edits.get('hidden', [])})
     clean['hiddenImages'] = sorted({int(x) for x in edits.get('hiddenImages', [])})
@@ -41,7 +47,16 @@ def valid_id(key):
 
 
 def clean_ink(i):
-    out = dict(i, id=i['id'], p=[float(x) for x in i['p']], w=float(i['w']), c=int(i['c']) & 0xFFFFFFFF, s=bool(i.get('s')), h=bool(i.get('h')), t=float(i.get('t', 0)))
+    out = dict(
+        i,
+        id=i['id'],
+        p=[float(x) for x in i['p']],
+        w=float(i['w']),
+        c=int(i['c']) & 0xFFFFFFFF,
+        s=bool(i.get('s')),
+        h=bool(i.get('h')),
+        t=float(i.get('t', 0)),
+    )
     if 'layer' in i and not valid_id(i['layer']):
         raise ValueError
     if 'replaySource' in i and not valid_id(i['replaySource']):
@@ -88,8 +103,10 @@ def merge_edits(base, mine, theirs):
 def keep_pressure(mine, current):
     """A tab still running a viewer from before pressure was saved sends its ink without it. Keep what's stored."""
     stored = {i['id']: i['q'] for i in current.get('ink', []) if 'q' in i}
-    ink = [dict(i, q=stored[i['id']]) if 'q' not in i and len(stored.get(i['id'], ())) * 2 == len(i['p']) else i
-           for i in mine.get('ink', [])]
+    ink = [
+        dict(i, q=stored[i['id']]) if 'q' not in i and len(stored.get(i['id'], ())) * 2 == len(i['p']) else i
+        for i in mine.get('ink', [])
+    ]
     return dict(mine, ink=ink) if 'ink' in mine else mine
 
 
@@ -121,8 +138,13 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
         if 'layers' not in mine and 'layers' in current and 'ink' in mine:
             groups = {i['id']: i['layer'] for i in current.get('ink', []) if 'layer' in i}
             ink = [dict(i, layer=groups[i['id']]) if i['id'] in groups else i for i in mine['ink']]
-            mine = dict(mine, layers=current['layers'], assignments=current.get('assignments', {}),
-                        widths=current.get('widths', {}), ink=ink)
+            mine = dict(
+                mine,
+                layers=current['layers'],
+                assignments=current.get('assignments', {}),
+                widths=current.get('widths', {}),
+                ink=ink,
+            )
         mine = keep_pressure(mine, current)
         history = f'{target}/history'
         os.makedirs(history, exist_ok=True)
@@ -137,7 +159,7 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 with open(f'{history}/{base_rev}{suffix}.json') as f:
                     base = json.load(f)
             except FileNotFoundError:
-                raise Conflict('expired')
+                raise Conflict('expired') from None
             if any('id' not in stroke for stroke in base.get('ink', [])):
                 raise Conflict('expired')
             result = merge_edits(base, mine, current)

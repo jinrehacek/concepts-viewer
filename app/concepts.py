@@ -1,5 +1,10 @@
 """Read Concepts .concepts files (Android/Windows) and export them for the web viewer."""
-import math, re, struct, uuid, zipfile
+
+import math
+import re
+import struct
+import uuid
+import zipfile
 
 import msgpack
 from msgpack import ExtType
@@ -17,8 +22,15 @@ HIGHLIGHTER = bytes.fromhex('a3ace4327d154464823c4294e38155a2')
 DOT_SPACING = 2.4  # centre to centre, in stroke widths
 MAX_MEMBER = 4 * 2**30
 # A placed PDF page renders at PDF_PX_PER_UNIT pixels per canvas unit, so it stays sharp when zoomed in, within
-UNPACK = dict(raw=False, strict_map_key=False, max_bin_len=2**31 - 1, max_str_len=2**31 - 1,
-              max_array_len=2**31 - 1, max_map_len=2**31 - 1, max_ext_len=2**31 - 1)
+UNPACK = dict(
+    raw=False,
+    strict_map_key=False,
+    max_bin_len=2**31 - 1,
+    max_str_len=2**31 - 1,
+    max_array_len=2**31 - 1,
+    max_map_len=2**31 - 1,
+    max_ext_len=2**31 - 1,
+)
 
 
 class ConceptsError(Exception):
@@ -132,8 +144,22 @@ class Note:
         if d[5] is True and len(pts) > 2:
             pts.append(pts[0])
             scale.append(scale[0])
-        self.strokes.append(dict(brush=brush, tool=tool, raw_points=buf, dynamics=d[4], pts=pts, scale=scale, width=width, straight=straight, wash=wash, dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
-                                 rgba=(*rgba[:3], rgba[3] * opacity), time=head_time(head)))
+        self.strokes.append(
+            dict(
+                brush=brush,
+                tool=tool,
+                raw_points=buf,
+                dynamics=d[4],
+                pts=pts,
+                scale=scale,
+                width=width,
+                straight=straight,
+                wash=wash,
+                dash=width * DOT_SPACING if tool == DOTTED_TOOL else 0.0,
+                rgba=(*rgba[:3], rgba[3] * opacity),
+                time=head_time(head),
+            )
+        )
 
     def add_image(self, body, parent, names):
         rid = uuid_text(body[2])
@@ -155,7 +181,10 @@ class Note:
         w, h = struct.unpack('<2f', size.data)
         a, b, c, e, tx, ty = compose(parent, head_matrix(body[1]))
         # Images and PDF pages are anchored at their centre.
-        quad = [(a * x + c * y + tx, -(b * x + e * y + ty)) for x, y in ((-w / 2, h / 2), (w / 2, h / 2), (w / 2, -h / 2), (-w / 2, -h / 2))]
+        quad = [
+            (a * x + c * y + tx, -(b * x + e * y + ty))
+            for x, y in ((-w / 2, h / 2), (w / 2, h / 2), (w / 2, -h / 2), (-w / 2, -h / 2))
+        ]
         self.images.append(dict(member=member, page=page, name=name, quad=quad, uv=uv, time=head_time(body[1])))
 
     def walk(self, items, parent, opacity, names):
@@ -184,7 +213,11 @@ def find_item_list(o, depth=0):
     """Find the child list inside a container item of a type this reader doesn't name (e.g. a group)."""
     if depth > 6 or not isinstance(o, list):
         return None
-    if o and all(looks_like_item(x) for x in o) and any(isinstance(x[1][0], int) and x[1][0] in (0, 1) and len(x[1]) > 1 for x in o):
+    if (
+        o
+        and all(looks_like_item(x) for x in o)
+        and any(isinstance(x[1][0], int) and x[1][0] in (0, 1) and len(x[1]) > 1 for x in o)
+    ):
         return o
     for x in o:
         found = find_item_list(x, depth + 1)
@@ -209,7 +242,7 @@ def open_archive(path):
     try:
         z = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError):
-        raise ConceptsError('This isn’t a Concepts file. Upload a .concepts file exported from Concepts.')
+        raise ConceptsError('This isn’t a Concepts file. Upload a .concepts file exported from Concepts.') from None
     return z
 
 
@@ -223,7 +256,7 @@ def decode(z):
         tree = msgpack.unpackb(read_member(z, 'tree.pack'), **UNPACK)
         layers = tree[1][4]
     except (ValueError, IndexError, TypeError, msgpack.UnpackException):
-        raise ConceptsError('This .concepts file is damaged or uses a format this viewer doesn’t know yet.')
+        raise ConceptsError('This .concepts file is damaged or uses a format this viewer doesn’t know yet.') from None
     note = Note()
     pending, ids = [], set()
     for index, layer in enumerate(layers):
@@ -236,8 +269,9 @@ def decode(z):
                 key = uuid_text(uid)
             ids.add(key)
             name = label.strip() if isinstance(label, str) else ''
-            desc = dict(id=key, name=name or f'Layer {index + 1}', visible=visible,
-                        locked=info[5] is True, opacity=opacity)
+            desc = dict(
+                id=key, name=name or f'Layer {index + 1}', visible=visible, locked=info[5] is True, opacity=opacity
+            )
             note.layers.append(desc)
             note.hidden_layers += int(not visible)
             pending.append((desc, items, affine(info[4])))

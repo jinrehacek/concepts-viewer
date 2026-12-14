@@ -1,2 +1,6 @@
 data/
 __pycache__/
+.venv/
+node_modules/
+# Compiled from the .ts sources by npm run build
+app/static/**/*.js

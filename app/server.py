@@ -1,5 +1,14 @@
 """HTTP interface for the notes library and viewer."""
-import html, json, mimetypes, os, re, shutil, tempfile, time, traceback
+
+import html
+import json
+import mimetypes
+import os
+import re
+import shutil
+import tempfile
+import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
@@ -7,8 +16,22 @@ import concepts
 import exporter
 import live
 from edits import Conflict, clean_edits, read_edits, save_edits
-from storage import (ARCHIVE, ID, LIBRARY, NOTES, TMP, build_lock, clean_library,
-                     edits_lock, initialize, install, library, pick_id, stamp, write_json)
+from storage import (
+    ARCHIVE,
+    ID,
+    LIBRARY,
+    NOTES,
+    TMP,
+    build_lock,
+    clean_library,
+    edits_lock,
+    initialize,
+    install,
+    library,
+    pick_id,
+    stamp,
+    write_json,
+)
 
 PALETTE = os.getenv('SHOW_PALETTE') == '1'
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
@@ -16,7 +39,10 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 HOME_LINK = os.environ.get('HOME_LINK', '')
 MAX_UPLOAD = int(os.environ.get('MAX_UPLOAD_BYTES', 2 * 2**30))
 MAX_EDITS = 64 * 2**20
-CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'"
+CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'"
+)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -56,7 +82,9 @@ class Handler(BaseHTTPRequestHandler):
                 body = re.sub(rb'<a [^>]*href="/palette.png".*?</a>', b'', body, flags=re.S)
             if HOME_LINK:
                 label = re.sub(r'^https?://|/$', '', HOME_LINK)
-                body = body.replace(b'{{home_link}}', html.escape(HOME_LINK).encode()).replace(b'{{home_label}}', html.escape(label).encode())
+                body = body.replace(b'{{home_link}}', html.escape(HOME_LINK).encode()).replace(
+                    b'{{home_label}}', html.escape(label).encode()
+                )
             else:
                 body = re.sub(rb'\s*<footer>.*?</footer>', b'', body, flags=re.S)
         self.reply(200, body, 'text/html; charset=utf-8', [('Cache-Control', 'no-cache')])
@@ -133,9 +161,14 @@ class Handler(BaseHTTPRequestHandler):
                 with open(f'{base}/notes.json') as f:
                     meta = json.load(f)
                 state = read_edits(base)
-            self.reply(200, json.dumps(state).encode(), extra=[
-                ('X-Concepts-Drawing', meta.get('generation', meta.get('fingerprint', ''))),
-                ('Cache-Control', 'no-store')])
+            self.reply(
+                200,
+                json.dumps(state).encode(),
+                extra=[
+                    ('X-Concepts-Drawing', meta.get('generation', meta.get('fingerprint', ''))),
+                    ('Cache-Control', 'no-store'),
+                ],
+            )
             return
         if rest == '/notes.bin':
             return self.file(f'{base}/notes.bin', 'application/octet-stream')
@@ -163,7 +196,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(411, dict(error='Upload size is missing.'))
         if size > MAX_UPLOAD:
             return self.json(413, dict(error=f'That file is over the {MAX_UPLOAD // 2**30} GB limit.'))
-        title = re.sub(r'\.concepts?$', '', os.path.basename(unquote(self.headers.get('X-Filename', 'Notes'))), flags=re.I).strip()[:120] or 'Notes'
+        title = (
+            re.sub(
+                r'\.concepts?$', '', os.path.basename(unquote(self.headers.get('X-Filename', 'Notes'))), flags=re.I
+            ).strip()[:120]
+            or 'Notes'
+        )
         work = tempfile.mkdtemp(dir=TMP)
         try:
             with open(f'{work}/upload', 'wb') as f:
@@ -225,8 +263,7 @@ class Handler(BaseHTTPRequestHandler):
         # on the wrong strokes.
         drawing = self.headers.get('X-Concepts-Drawing')
         try:
-            rev, merged = save_edits(target, clean, base_rev, drawing,
-                                     self.headers.get('X-Edits-Continuation') == '1')
+            rev, merged = save_edits(target, clean, base_rev, drawing, self.headers.get('X-Edits-Continuation') == '1')
         except Conflict as exc:
             return self.json(409, dict(error=str(exc)))
         except FileNotFoundError:
