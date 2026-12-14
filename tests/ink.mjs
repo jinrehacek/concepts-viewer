@@ -62,7 +62,7 @@ test('missing pressure and speed changes never taper the stroke', () => {
 test('no thinning keeps the width flat', () => {
   const { q } = shapeStroke(
     circle(80, t => t),
-    { smooth: 50, thinning: 0 },
+    { leash: 50, thinning: 0 },
   );
   assert.deepEqual(new Set(q), new Set([128]));
 });
@@ -152,24 +152,34 @@ test('smoothing irons out a shaky line and still ends at the pen', () => {
     for (let i = 21; i < pts.length - 2; i += 2) worst = Math.max(worst, Math.abs(pts[i] - pts[i - 2]));
     return worst;
   };
-  const plain = shapeStroke(shaky, { pen: true }),
-    smooth = shapeStroke(shaky, { pen: true, smooth: 60 });
+  const plain = shapeStroke(shaky, {}),
+    smooth = shapeStroke(shaky, { leash: 60 });
   assert.ok(wobble(smooth) < wobble(plain) / 2, `${wobble(smooth)} vs ${wobble(plain)}`);
   assert.deepEqual(smooth.pts.slice(-2), shaky.at(-1).slice(0, 2));
   assert.equal(smooth.q.length * 2, smooth.pts.length);
 });
 
-test('stylus filtering ignores subpixel jitter but keeps the last contact and pressure', () => {
-  const stroke = startStroke({ pen: true, zoom: 2 });
+test('the handwriting filter retains both production settings, including fine movements', () => {
+  for (const [streamline, step] of [
+    [0.3, 0.745],
+    [0.72, 0.388],
+  ]) {
+    const stroke = startStroke({ streamline, zoom: 2 });
+    stroke.add(0, 0, 0.5);
+    stroke.add(0.4, 0, 0.1);
+    assert.ok(Math.abs(stroke.pts[2] - 0.4 * step) < 1e-8);
+    stroke.add(1.2, 0, 1);
+    const { pts, q } = stroke.finish();
+    assert.deepEqual(pts.slice(-2), [1.2, 0]);
+    assert.deepEqual(q, [128, 116, 143, 143]);
+  }
+});
+
+test('high smoothing still responds to movements inside the leash', () => {
+  const stroke = startStroke({ leash: 90 });
   stroke.add(0, 0, 0.5);
-  stroke.add(0.4, 0, 0.1);
-  assert.deepEqual(stroke.pts, [0, 0]);
-  stroke.add(1, 0, 0.5);
-  assert.ok(Math.abs(stroke.pts[2] - 0.473) < 1e-8);
-  stroke.add(1.2, 0, 1);
-  const { pts, q } = stroke.finish();
-  assert.deepEqual(pts.slice(-2), [1.2, 0]);
-  assert.deepEqual(q, [128, 128, 143]);
+  stroke.add(2, 0, 0.5);
+  assert.ok(stroke.pts[2] > 0 && stroke.pts[2] < 0.5);
 });
 
 test('smoothing is measured on screen and reaches a straight line at 100%', () => {
@@ -178,10 +188,10 @@ test('smoothing is measured on screen and reaches a straight line at 100%', () =
     [40, 100, 1],
     [80, 0, 0.5],
   ];
-  const draw = (smooth, zoom = 1) =>
+  const draw = (leash, zoom = 1) =>
     shapeStroke(
       samples.map(([x, y, p]) => [x / zoom, y / zoom, p]),
-      { pen: true, smooth, zoom },
+      { leash, zoom },
     ).pts;
   assert.ok(draw(0)[3] > draw(50)[3] && draw(50)[3] > draw(90)[3]);
   assert.deepEqual(
@@ -189,5 +199,5 @@ test('smoothing is measured on screen and reaches a straight line at 100%', () =
     draw(90),
   );
   assert.deepEqual(draw(100), [0, 0, 80, 0]);
-  assert.deepEqual(shapeStroke([...samples, samples[0]], { smooth: 100 }).pts, [0, 0]);
+  assert.deepEqual(shapeStroke([...samples, samples[0]], { leash: 100 }).pts, [0, 0]);
 });

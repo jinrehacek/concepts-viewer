@@ -1,6 +1,7 @@
 import {
   layer,
   nPts0,
+  N0,
   STRIDE,
   offsets,
   counts,
@@ -71,7 +72,7 @@ const fx: number[] = [],
   fw: number[] = [];
 // The app's own curve: quadratic pieces between point midpoints, with each point as the control.
 // The pressure width factor (fw) follows the same curve.
-const flatten = (s: number) => {
+const flatten = (s: number, lite = false) => {
   const o = offsets[s],
     n = counts[s];
   fx.length = fy.length = fw.length = 0;
@@ -99,7 +100,12 @@ const flatten = (s: number) => {
     const qx = X(i),
       qy = Y(i),
       qw = F(i),
-      k = Math.min(MAX_SUB, Math.ceil((Math.hypot(qx - ax, qy - ay) + Math.hypot(bx - qx, by - qy)) / STEP) || 1);
+      k = lite
+        ? 2
+        : Math.min(
+            MAX_SUB,
+            Math.max(s >= N0 ? 2 : 1, Math.ceil((Math.hypot(qx - ax, qy - ay) + Math.hypot(bx - qx, by - qy)) / STEP)),
+          );
     for (let j = 1; j <= k; j++) {
       const t = j / k,
         u = 1 - t;
@@ -133,22 +139,26 @@ const emitDots = (s: number, r: number, c: number, ord: number, meta: number) =>
 const rangeMain: [number, number][] = [],
   rangeLite: [number, number][] = [],
   chunkOf: number[] = [];
-const emitMain = (s: number) => {
+const emitMain = (s: number, lite = false) => {
   const r = widths[s] / 2,
     c = colors[s],
     ord = rank[s],
     meta = metaOf(s),
     start = used / STRIDE;
-  flatten(s);
+  flatten(s, lite);
   if (dashes[s]) emitDots(s, r, c, ord, meta);
   else if (fx.length === 1) emit(fx[0], fy[0], fx[0], fy[0], r * fw[0], c, ord, meta);
   else
     for (let i = 0; i + 1 < fx.length; i++)
       emit(fx[i], fy[i], fx[i + 1], fy[i + 1], (r * (fw[i] + fw[i + 1])) / 2, c, ord, meta);
-  rangeMain[s] = [start, used / STRIDE - start];
+  const ranges = lite ? rangeLite : rangeMain;
+  ranges[s] = [start, used / STRIDE - start];
 };
 // Points closer than LOD_GAP land on the same pixel when zoomed out.
 const emitLite = (s: number) => {
+  // For handwriting, the reports are controls, not points on the path.
+  // Keep the midpoint of each quadratic even when the board is zoomed out.
+  if (s >= N0 && !dashes[s] && !(straight[s] & STRAIGHT)) return emitMain(s, true);
   const o = offsets[s],
     n = counts[s],
     r = widths[s] / 2,

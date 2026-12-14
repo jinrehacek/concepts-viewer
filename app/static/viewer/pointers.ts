@@ -1,4 +1,4 @@
-import { inkWidth, wholeStroke, smoothing } from './tools.js';
+import { inkWidth, wholeStroke, leashLength, streamlining } from './tools.js';
 import { active, writable } from './layers.js';
 import { $, toast, view, canvas, ptrs, calm } from './boot.js';
 import { toWorld, dirty, stop, W, H, dpr, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
@@ -153,6 +153,16 @@ function drawInk(done = false) {
     inkCtx.arc(X(0), Y(0), (width * q[0]) / 2, 0, 2 * Math.PI);
     inkCtx.fill();
     painted = 1;
+  }
+  // With the handwriting filter off, contact can already be the last
+  // control. Complete the remaining half segment before hiding the tip.
+  if (done && painted === q.length && painted > 1) {
+    const i = painted - 1;
+    inkCtx.beginPath();
+    inkCtx.lineWidth = width * q[i];
+    inkCtx.moveTo((X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
+    inkCtx.lineTo(X(i), Y(i));
+    inkCtx.stroke();
   }
   // Each quadratic ends halfway to the next report. Earlier pieces never need repainting.
   for (; painted < q.length; painted++) {
@@ -349,8 +359,13 @@ function beginInk(e: PointerEvent) {
   clearTimeout(redrawTimer);
   if (pendingInk && (view.tool === 'marker' || inkC.style.opacity !== '1')) draw();
   const pen = view.tool === 'pen' && e.pointerType === 'pen';
-  const smooth = smoothing();
-  stroke = startStroke({ pen, zoom: view.z, smooth, ...(view.tool === 'marker' && { thinning: 0 }) });
+  const leash = leashLength();
+  stroke = startStroke({
+    zoom: view.z,
+    leash,
+    streamline: streamlining(),
+    ...(view.tool === 'marker' && { thinning: 0 }),
+  });
   const c = view.tool === 'marker' ? (inkColor() & 0xffffff) | 0x5a000000 : inkColor(),
     r = c & 255,
     g = (c >> 8) & 255,
@@ -364,7 +379,7 @@ function beginInk(e: PointerEvent) {
       ? 'rgb(232,235,237)'
       : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
   inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
-  if (predict && pen && smooth < 100) inkStyle.predict = tipPredictor();
+  if (predict && pen && leash < 100) inkStyle.predict = tipPredictor();
   inkC.style.opacity = view.tool === 'marker' ? '0.35' : '1';
   addSamples(e);
 }
@@ -669,7 +684,7 @@ addEventListener('keydown', e => {
   // Typing a colour code is not a shortcut. Esc closes an open popover first, natively.
   if ((e.target as Element).matches?.('input:not([type]), input[type=text]')) return;
   if (e.key === 'Escape' && document.querySelector(':popover-open')) return;
-  if (e.target === $('strength') && e.key.startsWith('Arrow')) return;
+  if ((e.target === $('strength') || e.target === $('response')) && e.key.startsWith('Arrow')) return;
   const k = e.key,
     mod = e.ctrlKey || e.metaKey;
   if (mod && k.toLowerCase() === 'z' && view.editing) {

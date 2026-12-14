@@ -128,7 +128,11 @@
   .swatch.wheel.on i::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--now); box-shadow: 0 0 0 1.5px var(--surface); }
   #colors, #smoothing { position: fixed; inset: auto auto calc(130px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
     margin: 0; padding: 12px; border: 0; border-radius: 14px; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); }
-  #wheel { display: block; width: 232px; height: 232px; margin: 0 auto; touch-action: none; cursor: crosshair; }
+  #colors { max-height: calc(100dvh - 146px); }
+  .pickerModes { display: flex; align-items: center; gap: 4px; }
+  .pickerModes [aria-pressed=true] { color: var(--blue); background: var(--press); }
+  #colorCode { margin-left: auto; font-variant-numeric: tabular-nums; }
+  #wheel { display: block; width: min(440px, 88vw, max(238px, 100dvh - 270px)); height: auto; aspect-ratio: 1; margin: 0 auto; touch-action: none; cursor: crosshair; }
   .crow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   #colorNow { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #8884; flex: none; }
   #hex { flex: 1; min-width: 0; width: 7em; height: 36px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px;
@@ -136,8 +140,11 @@
   #hex:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; }
   @media (max-width: 470px) { #colors, #smoothing { bottom: calc(184px + env(safe-area-inset-bottom)); } }
 
+  @media (max-width: 470px) { #colors { max-height: calc(100dvh - 200px); } }
   #smooth { white-space: nowrap; font-variant-numeric: tabular-nums; }
   #smoothing { width: min(300px, 94vw); }
   #smoothing .phead { padding: 2px 2px 6px; border: 0; }
-  #strength { width: 100%; margin: 0; height: 36px; accent-color: var(--blue); }
+  #smoothing summary { padding: 12px 0 4px; cursor: pointer; }
+  #smoothing details[open] summary { margin-bottom: 10px; }
+  #strength, #response { width: 100%; margin: 0; height: 36px; accent-color: var(--blue); }
   #smoothing .ends { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }

@@ -25,24 +25,21 @@ SOFTWARE.
 */
 // Store the same width factors as imported strokes. 128 means nominal width.
 interface StrokeOptions {
-  pen?: boolean;
   zoom?: number;
-  smooth?: number;
+  leash?: number;
+  streamline?: number;
   thinning?: number;
 }
-function startStroke({ pen = false, zoom = 1, smooth = 0, thinning = 0.12 }: StrokeOptions = {}) {
+function startStroke({ zoom = 1, leash = 0, streamline = 0.3, thinning = 0.12 }: StrokeOptions = {}) {
   const pts: number[] = [],
     q: number[] = [];
-  // tldraw uses 0.62 for stylus input. Keep lighter filtering for other tools.
-  const streamline = pen ? 0.62 : 0.3;
-  // Pull the line behind the nib by a screen-space radius. At 100% only
-  // the start stays fixed, so the temporary tip becomes a straight ruler.
-  const radius = smooth === 100 ? Infinity : (8 * smooth) / (100 - smooth) / zoom;
+  // A soft leash in screen pixels. Small corrections still move the stroke.
+  // At 100% only the contact endpoints survive.
+  const length = leash / 100;
+  const radius = leash === 100 ? 0 : (24 * length ** 2) / (1 - length) / zoom;
   const t = 0.15 + (1 - streamline) * 0.85;
   let lastX: number | undefined,
     lastY: number | undefined,
-    anchorX = 0,
-    anchorY = 0,
     pressure = 0.5;
   const factor = () => Math.round(128 * (1 + thinning * (2 * pressure - 1)));
   function add(x: number, y: number, p: number) {
@@ -51,18 +48,14 @@ function startStroke({ pen = false, zoom = 1, smooth = 0, thinning = 0.12 }: Str
     lastY = y;
     if (p > 0) pressure = Math.min(1, p);
     const n = pts.length;
-    // Subpixel reports still update the tip and the final contact point.
-    if (pen && n && Math.hypot(x - anchorX, y - anchorY) * zoom < 1) return;
-    anchorX = x;
-    anchorY = y;
+    if (n && leash === 100) return;
     if (n) {
       const dx = x - pts[n - 2],
         dy = y - pts[n - 1];
       let step = t;
       if (radius) {
         const distance = Math.hypot(dx, dy);
-        if (distance <= radius) return;
-        step *= 1 - radius / distance;
+        step *= distance / (distance + radius);
       }
       x = pts[n - 2] + dx * step;
       y = pts[n - 1] + dy * step;

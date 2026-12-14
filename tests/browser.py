@@ -212,6 +212,42 @@ def pressure_curve(page, note, api, mode=None):
     return ink[0]['p'], ink[0]['q'], ink[0]['w']
 
 
+def stroke_handoff(page, note, api):
+    """Both WebGL passes must follow the midpoint curve, even with alternating pen jitter."""
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        deviation = page.evaluate("""async () => {
+          const g = await import('/static/viewer/geometry.js');
+          const d = await import('/static/viewer/document.js');
+          __viewer.jump(1000, 1000, .3);
+          const send = (type, i) => document.querySelector('#c').dispatchEvent(new PointerEvent(type, {
+            pointerId: 55, pointerType: 'pen', buttons: type === 'pointerup' ? 0 : 1,
+            clientX: 240 + 3*i, clientY: 240 + (i%2 ? 1.5 : -1.5), pressure: .5
+          }));
+          send('pointerdown', 0);
+          for (let i = 1; i <= 80; i++) send('pointermove', i);
+          send('pointerup', 80);
+          const s = d.strokeCount() - 1;
+          return [g.rangeMain, g.rangeLite].map(ranges => {
+            const [start, count] = ranges[s];
+            let worst = 0;
+            for (let i = start; i < start + count; i++) {
+              const x = (g.data[i*d.STRIDE] - 1000)*.3 + innerWidth/2;
+              const y = (g.data[i*d.STRIDE+1] - 1000)*.3 + innerHeight/2;
+              if (x > 300 && x < 450) worst = Math.max(worst, Math.abs(y - 240));
+            }
+            return worst;
+          });
+        }""")
+    # At steady state each quadratic peaks halfway between the centre and its control point.
+    assert all(0.35 < peak < 0.5 for peak in deviation), deviation
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+
+
 def writing_tools(page, note, api):
     page.goto(note)
     page.wait_for_selector('#c.ready')
@@ -264,14 +300,26 @@ def writing_tools(page, note, api):
     assert page.inner_text('#sizeValue') == '1.5 mm'
     page.click('#presets >> text=3.7')
     page.click('#wheelButton')
+    assert page.get_attribute('#copic', 'aria-pressed') == 'true'
+    box = page.locator('#wheel').bounding_box()
+    page.mouse.click(box['x'] + box['width'] * 0.05, box['y'] + box['height'] / 2)
+    assert page.inner_text('#colorCode') == 'RV52' and page.input_value('#hex') == '#fed1f8'
+    page.fill('#hex', 'R29')
+    page.press('#hex', 'Enter')
+    assert page.inner_text('#colorCode') == 'R29'
     page.fill('#hex', '#ff8800')
     page.press('#hex', 'Enter')
     page.click('#keepColor')
     page.evaluate("document.getElementById('colors').hidePopover()")
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     page.click('#smooth')
+    page.click('#smoothing summary')
+    assert page.input_value('#response') == '30'
+    page.locator('#response').fill('72')
+    assert page.input_value('#strength') == '0'
     page.locator('#strength').fill('100')
-    assert page.inner_text('#smooth') == 'Smooth 100%'
+    assert page.input_value('#response') == '72'
+    assert page.inner_text('#smooth') == 'Leash 100%'
     page.keyboard.press('Escape')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         pen(page, [(350, 200, 0.2), (450, 320, 0.5), (550, 200, 0.9)])
@@ -284,12 +332,19 @@ def writing_tools(page, note, api):
     page.wait_for_selector('#c.ready')
     page.click('#pick')
     page.click('[data-tool=pen]')
-    assert page.inner_text('.preset.on') == '3.7' and page.inner_text('#smooth') == 'Smooth 100%'
+    assert page.inner_text('.preset.on') == '3.7' and page.inner_text('#smooth') == 'Leash 100%'
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     # The left of the hue ring is cyan, at the saved colour's full shade.
     page.click('#wheelButton')
+    page.click('#hsl')
     box = page.locator('#wheel').bounding_box()
-    page.mouse.click(box['x'] + 13, box['y'] + box['height'] / 2)
+    # The base of the triangle runs from white to black. Drag to its midpoint.
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+    page.mouse.down()
+    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] * 0.70)
+    page.mouse.up()
+    assert page.input_value('#hex') == '#808080'
+    page.mouse.click(box['x'] + box['width'] * 0.05, box['y'] + box['height'] / 2)
     page.evaluate("document.getElementById('colors').hidePopover()")
     style = page.get_attribute('#wheelButton', 'style')
     assert style.replace(' ', '') == '--now:rgb(0,255,255);', style
@@ -678,6 +733,7 @@ def exercise(browser, url):
     tablet.close()
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
+    stroke_handoff(page, upload(10), api)
     writing_tools(page, upload(10), api)
     narrow_strip(browser, url, upload(10))
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
