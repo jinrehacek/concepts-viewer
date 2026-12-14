@@ -29,7 +29,7 @@ def tablet_input(page, note, api, mode):
       const canvas = document.querySelector('#c');
       window.report = (type, x, y, id = 31, buttons = 1, bundle = []) => {
         const init = {pointerType: id === 31 ? 'pen' : 'touch', pointerId: id,
-                      clientX: x, clientY: y, pressure: 0, buttons, button: buttons === 32 ? 5 : 0};
+                      clientX: x, clientY: y, pressure: 0, buttons, button: buttons & 32 ? 5 : buttons & 2 ? 2 : 0};
         const event = new PointerEvent(type, init);
         if (bundle.length) event.getCoalescedEvents = () =>
           bundle.map(clientX => new PointerEvent(type, {...init, clientX}));
@@ -81,7 +81,9 @@ def tablet_input(page, note, api, mode):
           report('pointermove', 400, 290, 31, 32);
           report('pointerup', 400, 290, 31, 0);
         }""")
-    assert not api.get(note + 'edits.json').json()['ink']
+    # The eraser end cuts through both strokes and leaves the ends on either side.
+    pieces = api.get(note + 'edits.json').json()['ink']
+    assert len(pieces) == 4 and all(i['s'] for i in pieces) and not {i['id'] for i in ink} & {i['id'] for i in pieces}, pieces
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
     assert api.get(note + 'edits.json').json()['ink'] == ink
@@ -100,6 +102,50 @@ def tablet_input(page, note, api, mode):
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.keyboard.press('Control+z')
     assert len(api.get(note + 'edits.json').json()['ink']) == 3
+    # Holding the side button mid-stroke erases, and letting go writes again.
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.evaluate("""() => {
+          report('pointerdown', 320, 400);
+          report('pointermove', 420, 400);
+          report('pointermove', 420, 380, 31, 3);
+          report('pointermove', 380, 410, 31, 3);
+          report('pointermove', 340, 440, 31, 1);
+          report('pointermove', 420, 440, 31, 1);
+          report('pointerup', 420, 440, 31, 0);
+        }""")
+    page.wait_for_function("() => window.__viewer.state().ink === 5")
+    after = api.get(note + 'edits.json').json()['ink']
+    assert len(after) == 5 and sum(i['s'] for i in after) == 1, after
+    # With the side button held, a hovering pen doesn't erase. It erases once the nib touches, and stops when it lifts.
+    # Undo waits for the pen: the live cuts aren't recorded yet.
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.evaluate("() => { report('pointerdown', 300, 560); report('pointermove', 500, 560); report('pointerup', 500, 560, 31, 0); }")
+    page.wait_for_function("() => window.__viewer.state().ink === 6")
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        during = page.evaluate("""async () => {
+          const frames = async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); };
+          const ink = () => window.__viewer.state().ink, seen = [];
+          report('pointerdown', 450, 520, 31, 2);
+          report('pointermove', 450, 600, 31, 2);
+          await frames(); seen.push(ink());
+          report('pointermove', 350, 520, 31, 2);
+          report('pointermove', 350, 530, 31, 3);
+          report('pointermove', 350, 600, 31, 3);
+          await frames(); seen.push(ink());
+          dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true}));
+          seen.push(ink());
+          report('pointermove', 350, 610, 31, 2);
+          report('pointermove', 420, 520, 31, 2);
+          report('pointermove', 420, 600, 31, 2);
+          await frames(); seen.push(ink());
+          report('pointerup', 420, 600, 31, 0);
+          return seen;
+        }""")
+    assert during == [6, 7, 7, 7], during
+    assert len(api.get(note + 'edits.json').json()['ink']) == 7
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    assert len(api.get(note + 'edits.json').json()['ink']) == 6
     return saved_points
 
 
@@ -166,9 +212,10 @@ def writing_tools(page, note, api):
     page.click('#pick')
     page.mouse.click(640, 360)
     assert page.inner_text('#sizeValue') == '4.6 mm'
-    page.click('#layersButton')
+    page.click('#toLayer')
+    assert page.inner_text('#layers .phead span') == 'Move 1 stroke to…'
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        page.click('[aria-label="Move to Layer 1"]')
+        page.click('[aria-label="Use Layer 1"]')
     page.click('[data-tool=eraser]')
     # The fixture has a single imported line through the centre of the viewport.
     with page.expect_response(lambda r: r.request.method == 'PUT'):
@@ -191,14 +238,40 @@ def writing_tools(page, note, api):
     page.click('[data-tool=pen]')
     assert page.inner_text('#sizeValue') == '5.2 mm'
     page.locator('#size').fill('3.7')
+    # Save the width, wander off, and come back with one tap.
+    page.click('#keepWidth')
+    assert page.locator('#presets').inner_text().split() == ['1.5', '3.0', '3.7', '5.2']
+    page.click('#presets >> text=1.5')
+    assert page.inner_text('#sizeValue') == '1.5 mm'
+    page.click('#presets >> text=3.7')
+    page.click('#wheelButton')
+    page.fill('#hex', '#ff8800')
+    page.press('#hex', 'Enter')
+    page.click('#keepColor')
+    page.evaluate("document.getElementById('colors').hidePopover()")
+    assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
+    page.click('#smooth')
+    assert page.get_attribute('#smooth', 'aria-pressed') == 'true'
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         pen(page, [(350, 200, .2), (550, 200, .9)])
     state = api.get(note + 'edits.json').json()
     stroke = state['ink'][-1]
     assert stroke['w'] == 3.7 and state['layers'][stroke['layer']] == 'Practice'
+    assert stroke['c'] == 0xFF0088FF, hex(stroke['c'])
     page.reload()
     page.wait_for_selector('#c.ready')
     page.click('#pick')
+    page.click('[data-tool=pen]')
+    assert page.inner_text('.preset.on') == '3.7' and page.get_attribute('#smooth', 'aria-pressed') == 'true'
+    assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
+    # The left of the hue ring is cyan, at the saved colour's full shade.
+    page.click('#wheelButton')
+    box = page.locator('#wheel').bounding_box()
+    page.mouse.click(box['x'] + 13, box['y'] + box['height'] / 2)
+    page.evaluate("document.getElementById('colors').hidePopover()")
+    style = page.get_attribute('#wheelButton', 'style')
+    assert style.replace(' ', '') == '--now:rgb(0,255,255);', style
+    assert 'on' in page.get_attribute('#wheelButton', 'class').split()
     page.click('#layersButton')
     page.click('[aria-label="Hide Practice"]')
     assert page.is_visible('[aria-label="Unlock Layer 1"]')
@@ -275,6 +348,43 @@ def replay_cut(page, note, api):
           return d.rank.filter((_, s) => !d.hidden.has(s));
         }""")
         assert ranks == [0, 2, 3, 1, 1], ranks
+
+
+def erase_frames(page, note, api):
+    """Erasing applies once a frame while the pen moves. Scrubbing along a stroke must not pile up copies."""
+    meta = api.get(note + 'notes.json').json()
+    ink = [dict(id='line', p=[0, 0, 100, 0], w=2, c=0xff000000, t=5)]
+    assert api.put('/api/notes/' + meta['id'] + '/edits', data={'ink': ink}, headers={
+        'X-Concepts-Action': '1', 'X-Edits-Rev': '0',
+        'X-Concepts-Drawing': meta.get('generation', meta['fingerprint'])}).ok
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    page.evaluate('window.__viewer.jump(50, 0, 6)')
+    page.click('#pick')
+    page.click('[data-tool=eraser]')
+    page.click('#partial')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        grown = page.evaluate("""async () => {
+          const d = await import('/static/viewer/document.js'), before = d.strokeCount();
+          const canvas = document.querySelector('#c'), frame = () => new Promise(requestAnimationFrame);
+          const send = (type, x, y, buttons) => canvas.dispatchEvent(new PointerEvent(type, {
+            pointerType: 'mouse', pointerId: 1, isPrimary: true, clientX: x, clientY: y, buttons, button: 0}));
+          // Cross the line once, slowly. The cut widens until the eraser is centred on the line,
+          // then later frames must leave the pieces alone.
+          send('pointerdown', 600, 300, 1);
+          for (let y = 304; y <= 420; y += 4) { send('pointermove', 600, y, 1); await frame(); }
+          send('pointerup', 600, 420, 0);
+          return d.strokeCount() - before;
+        }""")
+    pieces = api.get(note + 'edits.json').json()['ink']
+    assert len(pieces) == 2 and all(i['s'] for i in pieces), pieces
+    assert grown <= 4, f'{grown} strokes made over 30 frames for {len(pieces)} pieces'
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    assert [(i['id'], i['p']) for i in api.get(note + 'edits.json').json()['ink']] == [('line', [0, 0, 100, 0])]
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#redo')
+    assert api.get(note + 'edits.json').json()['ink'] == pieces
 
 
 def same_state(local, stored):
@@ -397,6 +507,21 @@ def remote_edits(browser, url, note, api):
     context.close()
 
 
+def narrow_strip(browser, url, note):
+    """Six saved colours still fit a phone: every swatch and the colour wheel stay on screen."""
+    page = browser.new_page(base_url=url, viewport=dict(width=390, height=844))
+    page.goto(note)
+    page.evaluate("localStorage.setItem('colors:pen', JSON.stringify([0xff0000aa, 0xff00aa00, 0xffaa0000, 0xff00aaaa, 0xffaa00aa, 0xffaaaa00]))")
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+    boxes = page.evaluate("""() => [...document.querySelectorAll('#swatches button')].map(b => {
+      const r = b.getBoundingClientRect(); return [r.left, r.right]; })""")
+    assert len(boxes) == 11 and all(left >= 0 and right <= 390 for left, right in boxes), boxes
+    page.close()
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -499,11 +624,13 @@ def exercise(browser, url):
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
     writing_tools(page, upload(10), api)
+    narrow_strip(browser, url, upload(10))
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
     assert response.status == 201
     imported_layers(page, response.json()['url'])
     replay_cut(page, upload(11), api)
-    remote_edits(browser, url, upload(12), api)
+    erase_frames(page, upload(12), api)
+    remote_edits(browser, url, upload(13), api)
     assert not errors, errors
     print('Browser passed: two editors, remote edits in place, following, replacement, archive, tablet input and eraser undo.')
 
