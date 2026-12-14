@@ -66,6 +66,8 @@
   .seg.on { color: var(--ink); }
   #strip { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(72px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 2px; padding: 4px;
     background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); z-index: 3; max-width: calc(100vw - 12px); }
+  /* Saved colours can outgrow a phone. The swatches wrap rather than run off the screen. */
+  #swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; min-width: 0; }
   .swatch { min-width: 40px; }
   .swatch i { width: 20px; height: 20px; border-radius: 50%; display: block; border: 1px solid #8884; }
   .swatch.on i { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--blue); }

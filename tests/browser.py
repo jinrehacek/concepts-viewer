@@ -507,6 +507,21 @@ def remote_edits(browser, url, note, api):
     context.close()
 
 
+def narrow_strip(browser, url, note):
+    """Six saved colours still fit a phone: every swatch and the colour wheel stay on screen."""
+    page = browser.new_page(base_url=url, viewport=dict(width=390, height=844))
+    page.goto(note)
+    page.evaluate("localStorage.setItem('colors:pen', JSON.stringify([0xff0000aa, 0xff00aa00, 0xffaa0000, 0xff00aaaa, 0xffaa00aa, 0xffaaaa00]))")
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+    boxes = page.evaluate("""() => [...document.querySelectorAll('#swatches button')].map(b => {
+      const r = b.getBoundingClientRect(); return [r.left, r.right]; })""")
+    assert len(boxes) == 11 and all(left >= 0 and right <= 390 for left, right in boxes), boxes
+    page.close()
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -609,6 +624,7 @@ def exercise(browser, url):
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
     writing_tools(page, upload(10), api)
+    narrow_strip(browser, url, upload(10))
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
     assert response.status == 201
     imported_layers(page, response.json()['url'])
