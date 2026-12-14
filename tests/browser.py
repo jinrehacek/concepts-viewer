@@ -268,6 +268,8 @@ def stroke_handoff(page, note, api):
           return [[375,325],[400,350]].map(([x,y]) => ctx.getImageData(x,y,1,1).data[3]);
         }""")
     assert pixels[0] > 0 and pixels[1] == 0, pixels
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
     page.evaluate("localStorage.removeItem('penResponse')")
 
 
