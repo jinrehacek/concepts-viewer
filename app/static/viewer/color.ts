@@ -1,15 +1,12 @@
 import { $ } from './boot.js';
-import { rings } from './copic.js';
+import { chips, createFan } from './fan.js';
 
 // Colours are 0xAABBGGRR, like the stroke data.
 const MAX_SAVED = 6,
   SIZE = 400,
   MID = SIZE / 2,
   TAU = 2 * Math.PI;
-const chips = rings.flat();
-const HUB = 32,
-  BAND = 23,
-  INNER = 164,
+const INNER = 164,
   OUTER = 195;
 const HEIGHT = 222,
   HALF = HEIGHT / Math.sqrt(3),
@@ -31,7 +28,7 @@ let kind = 'pen',
   sat = 1,
   val = 1,
   copic = true,
-  mode: 'hue' | 'shade' | 'swatch' | null = null,
+  mode: 'hue' | 'shade' | null = null,
   pick: (c: number) => void,
   changed: () => void,
   source: () => [string, number];
@@ -70,31 +67,15 @@ function knob(x: number, y: number) {
   ctx.stroke();
 }
 
-function drawSwatches() {
-  let selected: [number, number] | undefined;
-  const color = hex(current());
-  for (const [i, ring] of rings.entries()) {
-    const radius = HUB + (i + 0.5) * BAND,
-      step = TAU / ring.length;
-    ctx.lineWidth = BAND - 1;
-    for (const [j, chip] of ring.entries()) {
-      const start = step * j - Math.PI / 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, radius, start + 0.5 / radius, start + step - 0.5 / radius);
-      ctx.strokeStyle = chip.hex;
-      ctx.stroke();
-      if (chip.hex === color) {
-        const angle = start + step / 2;
-        selected = [radius * Math.cos(angle), radius * Math.sin(angle)];
-      }
-    }
-  }
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(0, 0, HUB - 5, 0, TAU);
-  ctx.fill();
-  if (selected) knob(...selected);
-}
+const fan = createFan(
+  $<HTMLCanvasElement>('fan'),
+  value => {
+    setHex(value);
+    render();
+    pick(current());
+  },
+  () => $('colors').hidePopover(),
+);
 
 function drawTriangle() {
   const ring = ctx.createConicGradient(0, 0, 0);
@@ -134,13 +115,15 @@ function drawTriangle() {
   knob(HALF * (1 - 2 * val + val * sat), TOP + HEIGHT * (1 - val * sat));
 }
 
-function render() {
-  const dpr = devicePixelRatio || 1;
-  if (canvas.width !== Math.round(SIZE * dpr)) canvas.width = canvas.height = Math.round(SIZE * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, MID * dpr, MID * dpr);
-  ctx.clearRect(-MID, -MID, SIZE, SIZE);
-  if (copic) drawSwatches();
-  else drawTriangle();
+function render(center = false) {
+  if (copic) fan(hex(current()), center);
+  else {
+    const dpr = ((canvas.clientWidth || SIZE) / SIZE) * (devicePixelRatio || 1);
+    if (canvas.width !== Math.round(SIZE * dpr)) canvas.width = canvas.height = Math.round(SIZE * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, MID * dpr, MID * dpr);
+    ctx.clearRect(-MID, -MID, SIZE, SIZE);
+    drawTriangle();
+  }
   const c = current();
   const value = hex(c);
   const chip = copic ? chips.find(v => v.hex === value) : undefined;
@@ -149,9 +132,15 @@ function render() {
     ? (chip?.code ?? 'Custom')
     : `${Math.round(hue)}° ${Math.round((100 * (val - light)) / (Math.min(light, 1 - light) || 1))}% ${Math.round(light * 100)}%`;
   $('colorNow').style.background = toCss(c);
+  $('fanDone').style.setProperty('--current', value);
   if (document.activeElement !== $('hex')) $<HTMLInputElement>('hex').value = value;
   $('keepColor').textContent = saved[kind].includes(c) ? 'Forget' : 'Save';
 }
+
+// The popover is still hidden at beforetoggle. Redraw at its actual size once laid out.
+new ResizeObserver(() => {
+  if (canvas.clientWidth) render();
+}).observe(canvas);
 
 function point(e: PointerEvent) {
   const box = canvas.getBoundingClientRect();
@@ -159,13 +148,7 @@ function point(e: PointerEvent) {
 }
 function track(e: PointerEvent) {
   const [x, y] = point(e);
-  if (mode === 'swatch') {
-    const i = Math.floor((Math.hypot(x, y) - HUB) / BAND);
-    const ring = rings[i];
-    if (!ring) return;
-    const turn = (Math.atan2(y, x) / TAU + 1.25) % 1;
-    setHex(ring[Math.floor(turn * ring.length)].hex);
-  } else if (mode === 'hue') {
+  if (mode === 'hue') {
     hue = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
     if (sat < 0.15 || val < 0.15) sat = val = 1;
   } else {
@@ -181,10 +164,7 @@ canvas.addEventListener('pointerdown', e => {
   if (mode) return;
   const [x, y] = point(e),
     d = Math.hypot(x, y);
-  if (copic) {
-    if (d < HUB || d >= HUB + rings.length * BAND) return;
-    mode = 'swatch';
-  } else if (d >= INNER - 5 && d <= OUTER + 5) mode = 'hue';
+  if (d >= INNER - 5 && d <= OUTER + 5) mode = 'hue';
   else if (y <= TOP + HEIGHT + 8 && Math.abs(x) <= (y - TOP) / Math.sqrt(3) + 8) mode = 'shade';
   else return;
   pointer = e.pointerId;
@@ -217,8 +197,8 @@ function selectMode(useCopic: boolean) {
   copic = useCopic;
   $('copic').setAttribute('aria-pressed', String(copic));
   $('hsl').setAttribute('aria-pressed', String(!copic));
-  canvas.ariaLabel = copic ? 'Copic swatches' : 'Hue ring and shade triangle';
-  render();
+  $('colors').classList.toggle('fanOpen', copic);
+  render(true);
 }
 $('copic').onclick = () => selectMode(true);
 $('hsl').onclick = () => selectMode(false);
@@ -233,7 +213,7 @@ $('hex').addEventListener('change', () => {
     return;
   }
   input.value = hex(current());
-  render();
+  render(true);
   pick(current());
 });
 $('keepColor').onclick = () => {

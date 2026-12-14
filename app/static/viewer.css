@@ -128,11 +128,37 @@
   .swatch.wheel.on i::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--now); box-shadow: 0 0 0 1.5px var(--surface); }
   #colors, #smoothing { position: fixed; inset: auto auto calc(130px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
     margin: 0; padding: 12px; border: 0; border-radius: 14px; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); }
-  #colors { max-height: calc(100dvh - 146px); }
+  #colors { --diameter: 268px; max-height: calc(100dvh - 146px); }
   .pickerModes { display: flex; align-items: center; gap: 4px; }
   .pickerModes [aria-pressed=true] { color: var(--blue); background: var(--press); }
   #colorCode { margin-left: auto; font-variant-numeric: tabular-nums; }
-  #wheel { display: block; width: min(440px, 88vw, max(238px, 100dvh - 270px)); height: auto; aspect-ratio: 1; margin: 0 auto; touch-action: none; cursor: crosshair; }
+  #wheel { display: block; width: min(var(--diameter), 100vw - 40px, max(220px, 100dvh - 140px)); height: auto; aspect-ratio: 1; margin: 0 auto; touch-action: none; cursor: crosshair; }
+  #fan, #fanDone, #colors.fanOpen #wheel { display: none; }
+  #colors.fanOpen {
+    inset: 0; transform: none; padding: 0; border-radius: 0; box-shadow: none;
+    width: 100vw; height: 100dvh; max-width: none; max-height: none; overflow: hidden;
+    background: color-mix(in srgb, var(--paper) 68%, transparent);
+  }
+  .fanOpen #fan { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #fan:active { cursor: grabbing; }
+  .fanOpen :is(.pickerModes, .crow) {
+    position: absolute; left: clamp(6px, 100vw - 910px, 18px); width: 220px; margin: 0;
+    justify-content: center; padding: 5px; background: var(--surface); border-radius: 12px; box-shadow: 0 2px 10px #0001;
+  }
+  .fanOpen .pickerModes { bottom: calc(50% + 80px); }
+  .fanOpen .crow { top: calc(50% + 80px); }
+  .fanOpen #colorCode { margin: 0 8px; }
+  .fanOpen #fanDone {
+    display: block; position: absolute; left: clamp(116px, 100vw - 800px, 128px); top: 50%;
+    transform: translate(-50%, -50%); border-radius: 50%; width: 122px; height: 122px; background: var(--current);
+    box-shadow: inset 0 0 0 1px #8883;
+  }
+  @media (max-aspect-ratio: 1/1) {
+    .fanOpen :is(.pickerModes, .crow) { left: calc(50% - 110px); }
+    .fanOpen .pickerModes { top: 8px; bottom: auto; }
+    .fanOpen .crow { top: 156px; }
+    .fanOpen #fanDone { left: 50%; top: 109px; width: 80px; height: 80px; }
+  }
   .crow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
   #colorNow { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #8884; flex: none; }
   #hex { flex: 1; min-width: 0; width: 7em; height: 36px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px;

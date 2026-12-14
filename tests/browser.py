@@ -301,9 +301,20 @@ def writing_tools(page, note, api):
     page.click('#presets >> text=3.7')
     page.click('#wheelButton')
     assert page.get_attribute('#copic', 'aria-pressed') == 'true'
-    box = page.locator('#wheel').bounding_box()
-    page.mouse.click(box['x'] + box['width'] * 0.05, box['y'] + box['height'] / 2)
-    assert page.inner_text('#colorCode') == 'RV52' and page.input_value('#hex') == '#fed1f8'
+    mid = page.locator('#fan').bounding_box()['height'] / 2
+    page.mouse.click(586, mid)
+    assert page.inner_text('#colorCode') == 'B24' and page.input_value('#hex') == '#65a4fb'
+    # Rotate one spoke clockwise. Only the next tap should change the pen.
+    page.mouse.move(586, mid)
+    page.mouse.down()
+    page.mouse.move(584, mid + 46, steps=4)
+    page.mouse.up()
+    assert page.inner_text('#colorCode') == 'B24'
+    page.mouse.click(586, mid)
+    assert page.inner_text('#colorCode') == 'B12'
+    page.click('#fanDone')
+    assert not page.is_visible('#fan')
+    page.click('#wheelButton')
     page.fill('#hex', 'R29')
     page.press('#hex', 'Enter')
     assert page.inner_text('#colorCode') == 'R29'
@@ -336,8 +347,10 @@ def writing_tools(page, note, api):
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     # The left of the hue ring is cyan, at the saved colour's full shade.
     page.click('#wheelButton')
+    copic_size = page.locator('#fan').bounding_box()['width']
     page.click('#hsl')
     box = page.locator('#wheel').bounding_box()
+    assert copic_size >= 600 and box['width'] <= 280
     # The base of the triangle runs from white to black. Drag to its midpoint.
     page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
     page.mouse.down()

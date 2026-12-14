@@ -89,7 +89,9 @@
     <button class="text" id="hsl" aria-pressed="false">HSL</button>
     <output id="colorCode"></output>
   </div>
-  <canvas id="wheel" width="400" height="400" aria-label="Copic swatches"></canvas>
+  <canvas id="fan" aria-label="Copic colours. Drag to rotate, tap a shade to select."></canvas>
+  <button id="fanDone" aria-label="Close colour picker" popovertarget="colors" popovertargetaction="hide"></button>
+  <canvas id="wheel" width="400" height="400" aria-label="Hue ring and shade triangle"></canvas>
   <div class="crow"><i id="colorNow"></i>
     <input id="hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour or Copic code" title="Hex colour or Copic code">
     <button id="keepColor" class="text">Save</button></div>
