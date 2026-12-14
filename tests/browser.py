@@ -116,6 +116,36 @@ def tablet_input(page, note, api, mode):
     page.wait_for_function("() => window.__viewer.state().ink === 5")
     after = api.get(note + 'edits.json').json()['ink']
     assert len(after) == 5 and sum(i['s'] for i in after) == 1, after
+    # With the side button held, a hovering pen doesn't erase. It erases once the nib touches, and stops when it lifts.
+    # Undo waits for the pen: the live cuts aren't recorded yet.
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.evaluate("() => { report('pointerdown', 300, 560); report('pointermove', 500, 560); report('pointerup', 500, 560, 31, 0); }")
+    page.wait_for_function("() => window.__viewer.state().ink === 6")
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        during = page.evaluate("""async () => {
+          const frames = async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); };
+          const ink = () => window.__viewer.state().ink, seen = [];
+          report('pointerdown', 450, 520, 31, 2);
+          report('pointermove', 450, 600, 31, 2);
+          await frames(); seen.push(ink());
+          report('pointermove', 350, 520, 31, 2);
+          report('pointermove', 350, 530, 31, 3);
+          report('pointermove', 350, 600, 31, 3);
+          await frames(); seen.push(ink());
+          dispatchEvent(new KeyboardEvent('keydown', {key: 'z', ctrlKey: true}));
+          seen.push(ink());
+          report('pointermove', 350, 610, 31, 2);
+          report('pointermove', 420, 520, 31, 2);
+          report('pointermove', 420, 600, 31, 2);
+          await frames(); seen.push(ink());
+          report('pointerup', 420, 600, 31, 0);
+          return seen;
+        }""")
+    assert during == [6, 7, 7, 7], during
+    assert len(api.get(note + 'edits.json').json()['ink']) == 7
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.click('#undo')
+    assert len(api.get(note + 'edits.json').json()['ink']) == 6
     return saved_points
 
 
@@ -348,7 +378,7 @@ def erase_frames(page, note, api):
         }""")
     pieces = api.get(note + 'edits.json').json()['ink']
     assert len(pieces) == 2 and all(i['s'] for i in pieces), pieces
-    assert grown <= 16, f'{grown} strokes made over 30 frames for {len(pieces)} pieces'
+    assert grown <= 4, f'{grown} strokes made over 30 frames for {len(pieces)} pieces'
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
     assert [(i['id'], i['p']) for i in api.get(note + 'edits.json').json()['ink']] == [('line', [0, 0, 100, 0])]

@@ -170,11 +170,13 @@ let penId = null, rub = null;
 // Pointerdown also names the button, which covers pens that report it there only.
 const sideButton = e => e.pointerType === 'pen' && !!(e.buttons & 34);
 const sideButtonDown = e => sideButton(e) || (e.pointerType === 'pen' && (e.button === 2 || e.button === 5));
+// Some pens report the side button while hovering. Only the nib (bit 1) or the eraser end (bit 32) touches the screen.
+const touching = e => e.pointerType !== 'pen' || !!(e.buttons & 33);
 // Erasing happens as the pen moves, at most once a frame, and saves as one undo step when it lifts.
 function beginErase(e, button) {
   gesture = 'erase'; setSelection([], []);
   const diameter = inkWidth('eraser');
-  rub = { path: [], screen: [], steps: [], done: 0, frame: 0, button, radius: diameter / (2 * view.z), whole: !button && wholeStroke() };
+  rub = { path: [], screen: [], steps: [], own: new Set(), done: 0, frame: 0, button, radius: diameter / (2 * view.z), whole: !button && wholeStroke() };
   $('rubPath').setAttribute('stroke-width', diameter);
   eraseAt(e);
 }
@@ -194,7 +196,7 @@ function eraseNow() {
   cancelAnimationFrame(rub.frame); rub.frame = 0;
   if (rub.path.length <= rub.done) return;
   // Overlap by one point so the swept path stays continuous between steps.
-  const step = eraseStep(rub.path.slice(Math.max(0, rub.done - 1)), rub.radius, rub.whole);
+  const step = eraseStep(rub.path.slice(Math.max(0, rub.done - 1)), rub.radius, rub.whole, rub.own);
   rub.done = rub.path.length;
   if (step) rub.steps.push(step);
 }
@@ -242,8 +244,17 @@ function finishInk() {
   metrics?.lift(began);
 }
 // Holding the side button mid-stroke erases until it is let go, then writing carries on.
+// With the button held and the nib lifted, the pen hovers: nothing happens until it touches again.
 function switchPen(e) {
   const held = sideButton(e);
+  if (gesture === 'hover') { if (touching(e)) start(e); return true; }
+  if (!touching(e)) {
+    if (gesture === 'erase') endErase(true);
+    else if (gesture === 'ink') finishInk();
+    else return false;
+    gesture = 'hover';
+    return true;
+  }
   if (held && (gesture === 'ink' || gesture === 'lasso' || gesture === 'blocked')) {
     if (gesture === 'ink') finishInk();
     else clearOverlay();
@@ -274,12 +285,16 @@ canvas.addEventListener('pointerdown', e => {
   const fingerLooks = e.pointerType === 'touch' && view.stylusSeen && view.tool !== 'select';
   if (!view.editing || view.spaceHeld || e.button === 1 || fingerLooks) { gesture = 'view'; canvas.classList.add('drag'); return; }
   if (ptrs.size > 1) { endErase(false); gesture = 'view'; clearOverlay(); view.drag = null; $('box').classList.remove('busy'); dirty(); return; }
+  if (!touching(e)) { gesture = 'hover'; return; }
+  start(e);
+});
+function start(e) {
   if (view.tool === 'eraser' || sideButtonDown(e)) return beginErase(e, view.tool !== 'eraser');
   addMode = e.shiftKey;
   if (view.tool !== 'select') return beginInk(e);
   if (!addMode && insideSelection(e.clientX, e.clientY)) { gesture = 'move'; [grabX, grabY] = toWorld(e.clientX, e.clientY); view.drag = { m: identity.slice() }; return; }
   gesture = 'lasso'; lasso = [e.clientX, e.clientY];
-});
+}
 canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId);
   if (!p) { if (view.editing && view.tool === 'select') canvas.classList.toggle('over', insideSelection(e.clientX, e.clientY)); return; }

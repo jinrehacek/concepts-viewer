@@ -1,10 +1,10 @@
 import { names, active, activate, savePreferences, muted, locked, writable } from './layers.js';
 import { syncTools } from './tools.js';
 import { splitCurve } from './erase.js';
-import { $, view, toast, archived, canvas } from './boot.js';
+import { $, view, toast, archived, canvas, ptrs } from './boot.js';
 import { save, saves } from './persistence.js';
 import { buildChunks, curveOf, rangeMain, rangeLite, ints, allChunks, chunkOf, boxes, data, measureStroke, used, emitMain, emitLite, placeChunk, rewriteStroke } from './geometry.js';
-import { times, replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q } from './document.js';
+import { times, replaySource, replayOrder, originalLayer, overrides, assignments, layer, removed, STRAIGHT, STRIDE, SELECTED, colors, hidden, pal, strokeCount, offsets, counts, P, widths, scaleOf, movePoints, dashes, N0, cum, mul, identity, HIDDEN, recolored, paletteTotal, paletteOf, addRecord, lastWrite, rank, byTime, washOf, colorName, straight, Q, setPoints } from './document.js';
 import { uploadSpan } from './renderer.js';
 import { removedImages, images, hiddenImages, moveQuad, imageBox } from './images.js';
 import { dirty, vis, stop } from './camera.js';
@@ -24,8 +24,9 @@ const undoStack = [], redoStack = [];
 const syncHistory = () => { $('undo').disabled = !undoStack.length; $('redo').disabled = !redoStack.length; };
 const record = cmd => { undoStack.push(cmd); redoStack.length = 0; syncHistory(); save(); };
 const run = cmd => { cmd.do(); record(cmd); };
-const undo = () => { const c = undoStack.pop(); if (!c) return; setSelection([], []); c.undo(); redoStack.push(c); syncHistory(); save(); };
-const redo = () => { const c = redoStack.pop(); if (!c) return; setSelection([], []); c.do(); undoStack.push(c); syncHistory(); save(); };
+// A gesture in progress can already have changed the drawing (erasing does, frame by frame) without recording it yet.
+const undo = () => { if (ptrs.size) return; const c = undoStack.pop(); if (!c) return; setSelection([], []); c.undo(); redoStack.push(c); syncHistory(); save(); };
+const redo = () => { if (ptrs.size) return; const c = redoStack.pop(); if (!c) return; setSelection([], []); c.do(); undoStack.push(c); syncHistory(); save(); };
 $('undo').onclick = undo; $('redo').onclick = redo;
 
 const flag = (s, value) => {
@@ -297,8 +298,9 @@ $('reset').onclick = async () => {
 export { record, run, applyMatrix, measureSelection, inkColor, selectInside, strokeAt, setSelection, appendStroke, setHidden, redo, undo, duplicateSelection, setEditing, setTool, removeSelection };
 
 // One gesture erases in steps while the pen moves. Each step swaps strokes for the pieces that survive.
-export function eraseStep(path, radius, whole) {
-  const originals = [], made = [];
+// A piece this gesture made earlier (in `own`) is cut in place, so a long scrub doesn't pile up hidden strokes.
+export function eraseStep(path, radius, whole, own) {
+  const originals = [], made = [], reused = [];
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const [x, y] of path) {
     left = Math.min(left, x - radius); right = Math.max(right, x + radius);
@@ -322,11 +324,16 @@ export function eraseStep(path, radius, whole) {
       pieces = splitCurve(...curveOf(s), widths[s], path, radius, whole);
       if (!pieces) continue;
     }
-    originals.push(s);
+    if (own.has(s) && pieces.length) {
+      const [{ p, q }] = pieces.splice(0, 1);
+      setPoints(s, p, q); reused.push(s);
+    } else originals.push(s);
     // The points already follow the rendered curve. Smoothing again would move the cut ends.
     for (const { p, q } of pieces) made.push(appendStroke(p, widths[s], colors[s], straight[s] | STRAIGHT, 0, q, { group: layer[s], time: times[s], original: s }));
   }
-  if (!originals.length) return null;
+  if (reused.length) redrawStrokes(reused);
+  for (const s of made) own.add(s);
+  if (!originals.length && !made.length) return null;
   swap(originals, made);
   return { originals, made };
 }
