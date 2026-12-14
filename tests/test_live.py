@@ -73,18 +73,34 @@ class LiveTest(unittest.TestCase):
         a, b = self.join(), self.join()
         for ws in a, b:
             self.assertEqual(json.loads(ws.recv(2)), {'rev': 0})
-        a.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-a')))
-        # A duplicated tab starts with the same id. It is asked for a new one, and nobody sees the copy.
-        b.send(json.dumps(dict(view=[5, 5, 10, 10], viewer='tab-a')))
-        self.assertEqual(json.loads(b.recv(2)), {'taken': True})
-        b.send(json.dumps(dict(view=[5, 5, 10, 10], viewer='tab-b')))
-        self.assertEqual(json.loads(b.recv(2))['viewer'], 'tab-a')
+        a.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-a', secret='page-a')))
+        # A duplicated tab starts with the same id but not the page's secret. It is asked for a new id, once per view
+        # it sent before the answer, and nobody sees the copy.
+        for _ in range(2):
+            b.send(json.dumps(dict(view=[5, 5, 10, 10], viewer='tab-a', secret='page-b')))
+        for _ in range(2):
+            self.assertEqual(json.loads(b.recv(2)), {'taken': 'tab-a'})
+        b.send(json.dumps(dict(view=[5, 5, 10, 10], viewer='tab-b', secret='page-b')))
+        cached = json.loads(b.recv(2))
+        self.assertEqual(cached['viewer'], 'tab-a')
+        self.assertNotIn('secret', cached)
         self.assertEqual(json.loads(a.recv(2))['viewer'], 'tab-b')
+        # The same page reconnecting before its old socket is gone keeps its id.
+        c = self.join()
+        self.assertEqual(json.loads(c.recv(2)), {'rev': 0})
+        c.send(json.dumps(dict(view=[1, 1, 10, 10], viewer='tab-a', secret='page-a')))
+        self.assertEqual(json.loads(c.recv(2))['viewer'], 'tab-b')
+        self.assertEqual(json.loads(b.recv(2))['view'], [1, 1, 10, 10])
+        # Its old connection is closed, so a late frame from it can't take the id back.
+        with self.assertRaises(ConnectionClosedError):
+            a.recv(2)
+        self.assertTrue(json.loads(b.recv(2))['left'])
+        self.assertTrue(json.loads(c.recv(2))['left'])
         # A socket can't speak for another viewer once it has one.
-        b.send(json.dumps(dict(view=[9, 9, 10, 10], viewer='tab-a')))
+        b.send(json.dumps(dict(view=[9, 9, 10, 10], viewer='tab-a', secret='page-a')))
         with self.assertRaises(ConnectionClosedError):
             b.recv(2)
-        self.assertTrue(json.loads(a.recv(2))['left'])
+        self.assertTrue(json.loads(c.recv(2))['left'])
 
     def test_views_never_disconnect(self):
         room, outbox = ('note', 'v1'), queue.Queue(maxsize=64)

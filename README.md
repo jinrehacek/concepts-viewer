@@ -69,6 +69,10 @@ Airbrush softness and brush textures aren't reproduced. See-through strokes and 
 - **Focus**: show, hide or solo each ink colour and the pasted images. Colours with the same name merge; highlights stay separate from pen ink.
 - **Time machine**: replays strokes by timestamp, with the camera following the pen.
 - **Edit**: pen, marker, select, move, resize, rotate, recolour, duplicate, delete, undo and redo.
+- **Writing tools**: saved widths per tool, a smoothing toggle, a colour wheel with saved colours, and a button that moves
+  the selected strokes to another layer. Holding the S Pen side button or turning the pen to its eraser end erases
+  partially while held; letting go of the button mid-stroke goes back to writing. These settings belong to the device
+  (browser storage), not to the note.
 - **Minimap, dark paper, full screen, picture export, links to a view, keyboard shortcuts** (press `?`).
 
 Edits are stored in `edits.json` beside the note, as a transform per stroke or image plus hidden items, colour changes and

@@ -83,6 +83,12 @@
   <div class="phead"><span>Layers</span><button id="addLayer" class="text">+ New layer</button></div>
   <div id="layerList" class="pbody"></div>
 </section>
+<section popover id="colors" aria-label="Custom colour">
+  <canvas id="wheel" width="232" height="232" aria-label="Hue ring and shade square"></canvas>
+  <div class="crow"><i id="colorNow"></i>
+    <input id="hex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Colour as hex">
+    <button id="keepColor" class="text">Save</button></div>
+</section>
 <section popover id="peers" aria-label="People viewing">
   <div class="phead"><span>Viewing now</span></div>
   <div id="peerList" class="pbody"></div>
@@ -92,12 +98,16 @@
   <span id="rubModes" hidden>
     <button class="text on" id="partial">Partial</button><button class="text" id="whole">Whole stroke</button>
   </span>
-  <span id="swatches" style="display:flex;gap:2px"></span>
+  <span id="swatches"></span>
+  <span id="presets"></span>
+  <button id="keepWidth" title="Save this width" aria-label="Save this width"><svg class="i" viewBox="0 0 20 20"><path d="M6 3h8v14l-4-3-4 3z"/></svg></button>
   <label id="sizeControl" title="Width in drawing units. Eraser size is in screen pixels.">
     <input id="size" type="range" min="0.2" max="20" step="0.1" aria-label="Width">
     <output id="sizeValue" for="size"></output>
   </label>
+  <button id="smooth" class="text" title="Smooth strokes" aria-pressed="false">Smooth</button>
   <span id="selTools" style="display:flex;gap:2px;align-items:center"><span class="sep"></span>
+    <button id="toLayer" popovertarget="layers" title="Move to a layer" aria-label="Move to a layer"><svg class="i" viewBox="0 0 20 20"><path d="m2 9 8-4 8 4-8 4zM2 13l8 4 8-4"/><path d="M10 1v6M8 5l2 2 2-2"/></svg></button>
     <button id="dup" title="Duplicate (Ctrl+D)" aria-label="Duplicate"><svg class="i" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg></button>
     <button id="del" title="Delete (Del)" aria-label="Delete"><svg class="i" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></button>
   </span>
@@ -112,6 +122,7 @@
     <dt><kbd>D</kbd> <kbd>F</kbd> <kbd>N</kbd></dt><dd>Dark paper, full screen, minimap</dd>
     <dt><kbd>E</kbd></dt><dd>Edit</dd>
     <dt><kbd>V</kbd> <kbd>P</kbd> <kbd>M</kbd> <kbd>R</kbd></dt><dd>Select, pen, marker, eraser</dd>
+    <dt>S Pen button</dt><dd>Hold to erase while writing</dd>
     <dt><kbd>Shift</kbd></dt><dd>Add to the selection</dd>
     <dt><kbd>Space</kbd></dt><dd>Hold to drag the view while editing</dd>
     <dt><kbd>Del</kbd> <kbd>Ctrl+D</kbd></dt><dd>Delete, duplicate</dd>

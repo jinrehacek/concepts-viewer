@@ -66,6 +66,8 @@
   .seg.on { color: var(--ink); }
   #strip { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(72px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 2px; padding: 4px;
     background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); z-index: 3; max-width: calc(100vw - 12px); }
+  /* Saved colours can outgrow a phone. The swatches wrap rather than run off the screen. */
+  #swatches { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; min-width: 0; }
   .swatch { min-width: 40px; }
   .swatch i { width: 20px; height: 20px; border-radius: 50%; display: block; border: 1px solid #8884; }
   .swatch.on i { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--blue); }
@@ -117,3 +119,19 @@
   .layerRow:has(button:nth-child(5)) { flex-wrap: wrap; }
   .layerRow:has(button:nth-child(5)) .row { flex-basis: 100%; }
   .layerRow:has(button:nth-child(5)) .only { flex: 1; white-space: nowrap; }
+  #presets { display: flex; gap: 2px; }
+  .preset { min-width: 40px; color: var(--muted); font-weight: 650; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .preset.on { color: var(--ink); }
+  #keepWidth.on, #smooth.on { color: var(--blue); }
+  #keepWidth.on svg { fill: currentColor; }
+  .swatch.wheel i { background: conic-gradient(from 90deg, red, yellow, lime, cyan, blue, magenta, red); display: grid; place-items: center; }
+  .swatch.wheel.on i::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--now); box-shadow: 0 0 0 1.5px var(--surface); }
+  #colors { position: fixed; inset: auto auto calc(130px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
+    margin: 0; padding: 12px; border: 0; border-radius: 14px; color: var(--ink); background: var(--surface); box-shadow: var(--shadow); }
+  #wheel { display: block; width: 232px; height: 232px; margin: 0 auto; touch-action: none; cursor: crosshair; }
+  .crow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  #colorNow { width: 28px; height: 28px; border-radius: 50%; border: 1px solid #8884; flex: none; }
+  #hex { flex: 1; min-width: 0; width: 7em; height: 36px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px;
+    background: var(--paper); color: var(--ink); font: 600 14px ui-monospace, monospace; }
+  #hex:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; }
+  @media (max-width: 470px) { #colors { bottom: calc(184px + env(safe-area-inset-bottom)); } }

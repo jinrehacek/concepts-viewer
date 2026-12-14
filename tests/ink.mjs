@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startStroke, tipPredictor } from '../app/static/viewer/ink.ts';
+import { startStroke, tipPredictor, SETTINGS, SMOOTH } from '../app/static/viewer/ink.ts';
 
 function shapeStroke(samples, settings) {
   const stroke = startStroke(settings);
@@ -142,4 +142,19 @@ test('overlapping passes, returns and dots', () => {
     [],
   );
   assert.equal(splitCurve([5], [2], [1], 2, [[0, 0]], 2), null);
+});
+
+test('smoothing irons out a shaky line and still ends at the pen', () => {
+  const shaky = Array.from({ length: 80 }, (_, i) => [i * 4, i % 2 ? 3 : -3, 0.5]);
+  const wobble = ({ pts }) => Math.max(...pts.filter((_, k) => k % 2 && k > 20 && k < pts.length - 20).map(Math.abs));
+  const plain = shapeStroke(shaky),
+    smooth = shapeStroke(shaky, { ...SETTINGS, streamline: SMOOTH });
+  assert.ok(wobble(smooth) < wobble(plain) / 2, `${wobble(smooth)} vs ${wobble(plain)}`);
+  assert.deepEqual(smooth.pts.slice(-2), shaky.at(-1).slice(0, 2));
+  assert.equal(smooth.q.length * 2, smooth.pts.length);
+  // The tail glides in rather than jumping the last gap.
+  const gaps = [];
+  for (let k = smooth.pts.length - 2; k > smooth.pts.length - 8; k -= 2)
+    gaps.push(Math.hypot(smooth.pts[k] - smooth.pts[k - 2], smooth.pts[k + 1] - smooth.pts[k - 1]));
+  assert.ok(Math.max(...gaps) < 4, gaps.join());
 });

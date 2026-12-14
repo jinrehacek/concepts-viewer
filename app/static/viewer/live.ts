@@ -155,9 +155,8 @@ function connect() {
     retry = 500;
     const data = JSON.parse(event.data);
     if ('rev' in data) refresh(data.rev);
-    else if (data.taken) {
-      renewViewer();
-      announce(true);
+    else if ('taken' in data) {
+      if (renewViewer(data.taken)) announce(true);
     } else receive(data);
   };
   ws.onclose = event => {

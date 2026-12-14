@@ -1,11 +1,13 @@
-import { inkWidth, wholeStroke } from './tools.js';
+import { inkWidth, wholeStroke, smoothing } from './tools.js';
 import { active, writable } from './layers.js';
 import { $, toast, view, canvas, ptrs, calm } from './boot.js';
 import { toWorld, dirty, stop, W, H, dpr, zoomAt, flyTo, zoomTarget, draw, fitView, clampZ } from './camera.js';
-import { isIdentity } from './persistence.js';
+import { isIdentity, save } from './persistence.js';
 import { invert, identity } from './document.js';
 import {
-  erasePath,
+  eraseStep,
+  recordErase,
+  dropErase,
   record,
   run,
   applyMatrix,
@@ -23,11 +25,12 @@ import {
   setTool,
   removeSelection,
 } from './editing.js';
+import type { EraseStep } from './editing.js';
 import { inTime, playing, pause, play } from './replay.js';
 import { goSection, togglePanel, panels, closePanels } from './panels.js';
 import { setDark, fullScreen, leaveToList } from './menu.js';
 import { toggleMini } from './minimap.js';
-import { startStroke, SETTINGS, tipPredictor } from './ink.js';
+import { startStroke, SETTINGS, SMOOTH, tipPredictor } from './ink.js';
 import { previewInk, cancelInk } from './live.js';
 import { inkMetrics } from './ink-metrics.js';
 
@@ -277,8 +280,46 @@ const commitDrag = () => {
   measureSelection();
   dirty();
 };
+// One erase gesture. Steps are erased as the pen moves; done counts the path points already erased.
+interface Rub {
+  path: number[][];
+  screen: number[];
+  steps: EraseStep[];
+  own: Set<number>;
+  done: number;
+  frame: number;
+  button: boolean;
+  radius: number;
+  whole: boolean;
+}
 let penId: number | null = null,
-  rub: { path: number[][]; screen: number[]; radius: number; whole: boolean } | null = null;
+  rub: Rub | null = null;
+// The S Pen side button arrives as the barrel button (buttons bit 2), a pen's eraser end as bit 32.
+// Pointerdown also names the button, which covers pens that report it there only.
+const sideButton = (e: PointerEvent) => e.pointerType === 'pen' && !!(e.buttons & 34);
+const sideButtonDown = (e: PointerEvent) =>
+  sideButton(e) || (e.pointerType === 'pen' && (e.button === 2 || e.button === 5));
+// Some pens report the side button while hovering. Only the nib (bit 1) or the eraser end (bit 32) touches the screen.
+const touching = (e: PointerEvent) => e.pointerType !== 'pen' || !!(e.buttons & 33);
+// Erasing happens as the pen moves, at most once a frame, and saves as one undo step when it lifts.
+function beginErase(e: PointerEvent, button: boolean) {
+  gesture = 'erase';
+  setSelection([], []);
+  const diameter = inkWidth('eraser');
+  rub = {
+    path: [],
+    screen: [],
+    steps: [],
+    own: new Set(),
+    done: 0,
+    frame: 0,
+    button,
+    radius: diameter / (2 * view.z),
+    whole: !button && wholeStroke(),
+  };
+  $('rubPath').setAttribute('stroke-width', String(diameter));
+  eraseAt(e);
+}
 function eraseAt(e: PointerEvent) {
   const rubbing = rub!;
   const reports = e.getCoalescedEvents?.();
@@ -286,19 +327,129 @@ function eraseAt(e: PointerEvent) {
     rubbing.path.push(toWorld(c.clientX, c.clientY));
     rubbing.screen.push(c.clientX, c.clientY);
   }
+  // A short trail shows where the eraser is. What it touched is already gone.
+  if (rubbing.screen.length > 24) rubbing.screen.splice(0, rubbing.screen.length - 24);
   $('rubPath').setAttribute('points', rubbing.screen.join(' '));
+  rubbing.frame ||= requestAnimationFrame(eraseNow);
+}
+function eraseNow() {
+  if (!rub) return;
+  cancelAnimationFrame(rub.frame);
+  rub.frame = 0;
+  if (rub.path.length <= rub.done) return;
+  // Overlap by one point so the swept path stays continuous between steps.
+  const step = eraseStep(rub.path.slice(Math.max(0, rub.done - 1)), rub.radius, rub.whole, rub.own);
+  rub.done = rub.path.length;
+  if (step) rub.steps.push(step);
+}
+function endErase(keep: boolean) {
+  if (!rub) return;
+  if (keep) {
+    eraseNow();
+    recordErase(rub.steps);
+  } else if (rub.steps.length) {
+    // A save may have gone out mid-gesture. Save the restored strokes too.
+    cancelAnimationFrame(rub.frame);
+    dropErase(rub.steps);
+    save();
+  } else cancelAnimationFrame(rub.frame);
+  cancelRub();
 }
 function cancelRub() {
   rub = null;
   $('rubPath').removeAttribute('points');
 }
+function beginInk(e: PointerEvent) {
+  if (!writable(active)) {
+    gesture = 'blocked';
+    return toast('Choose a visible, unlocked layer.');
+  }
+  gesture = 'ink';
+  painted = 0;
+  clearTimeout(redrawTimer);
+  if (pendingInk && (view.tool === 'marker' || inkC.style.opacity !== '1')) draw();
+  stroke = startStroke({
+    ...SETTINGS,
+    ...(smoothing() && { streamline: SMOOTH }),
+    ...(view.tool === 'marker' && { thinning: 0 }),
+  });
+  const c = view.tool === 'marker' ? (inkColor() & 0xffffff) | 0x5a000000 : inkColor(),
+    r = c & 255,
+    g = (c >> 8) & 255,
+    b = (c >> 16) & 255;
+  // Dark paper shows black ink as light grey and lightens colours a little, as the renderer does.
+  const lift = (v: number) => Math.round(v + (255 - v) * 0.18),
+    dark = view.dark && view.tool !== 'marker';
+  const color = !dark
+    ? `rgb(${r},${g},${b})`
+    : (0.3 * r + 0.59 * g + 0.11 * b) / 255 < 0.3
+      ? 'rgb(232,235,237)'
+      : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
+  inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
+  if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
+  inkC.style.opacity = view.tool === 'marker' ? '0.35' : '1';
+  addSamples(e);
+}
+function finishInk() {
+  if (!inkStyle) return;
+  const began = metrics && performance.now();
+  drawInk(true);
+  tip.removeAttribute('stroke');
+  const { pts, q } = stroke!.finish(),
+    { width, argb, key, group } = inkStyle;
+  stroke = inkStyle = null;
+  const s = appendStroke(pts, width, argb, 0, 0, q, { key, group });
+  record({
+    do: () => setHidden([s], [], false),
+    undo: () => {
+      cancelInk(key);
+      setHidden([s], [], true);
+    },
+  });
+  pendingInk = true;
+  if (argb >>> 24 < 255) dirty();
+  else redrawTimer = setTimeout(dirty, 250);
+  metrics?.lift(began!);
+}
+// Holding the side button mid-stroke erases until it is let go, then writing carries on.
+// With the button held and the nib lifted, the pen hovers: nothing happens until it touches again.
+function switchPen(e: PointerEvent) {
+  const held = sideButton(e);
+  if (gesture === 'hover') {
+    if (touching(e)) start(e);
+    return true;
+  }
+  if (!touching(e)) {
+    if (gesture === 'erase') endErase(true);
+    else if (gesture === 'ink') finishInk();
+    else return false;
+    gesture = 'hover';
+    return true;
+  }
+  if (held && (gesture === 'ink' || gesture === 'lasso' || gesture === 'blocked')) {
+    if (gesture === 'ink') finishInk();
+    else clearOverlay();
+    beginErase(e, true);
+    return true;
+  }
+  if (!held && gesture === 'erase' && rub!.button && e.buttons & 1) {
+    endErase(true);
+    if (view.tool === 'pen' || view.tool === 'marker') beginInk(e);
+    else gesture = 'blocked';
+    return true;
+  }
+  return false;
+}
+canvas.addEventListener('contextmenu', e => {
+  if (view.editing) e.preventDefault();
+});
 canvas.addEventListener('pointerdown', e => {
   // A palm may land either before or after the nib. Only the pen owns its gesture.
   if (penId !== null) return;
   if (view.editing && e.pointerType === 'pen') {
     penId = e.pointerId;
     if (ptrs.size) {
-      cancelRub();
+      endErase(false);
       ptrs.clear();
       clearOverlay();
       view.drag = null;
@@ -323,7 +474,7 @@ canvas.addEventListener('pointerdown', e => {
     return;
   }
   if (ptrs.size > 1) {
-    cancelRub();
+    endErase(false);
     gesture = 'view';
     clearOverlay();
     view.drag = null;
@@ -331,45 +482,16 @@ canvas.addEventListener('pointerdown', e => {
     dirty();
     return;
   }
-  if (view.tool === 'eraser' || (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32))) {
-    gesture = 'erase';
-    setSelection([], []);
-    const hardware = view.tool !== 'eraser',
-      diameter = hardware ? 10 : inkWidth('eraser');
-    rub = { path: [], screen: [], radius: diameter / (2 * view.z), whole: hardware || wholeStroke() };
-    $('rubPath').setAttribute('stroke-width', String(diameter));
-    eraseAt(e);
+  if (!touching(e)) {
+    gesture = 'hover';
     return;
   }
+  start(e);
+});
+function start(e: PointerEvent) {
+  if (view.tool === 'eraser' || sideButtonDown(e)) return beginErase(e, view.tool !== 'eraser');
   addMode = e.shiftKey;
-  if (view.tool !== 'select') {
-    if (!writable(active)) {
-      gesture = 'blocked';
-      return toast('Choose a visible, unlocked layer.');
-    }
-    gesture = 'ink';
-    painted = 0;
-    clearTimeout(redrawTimer);
-    if (pendingInk && (view.tool === 'marker' || inkC.style.opacity !== '1')) draw();
-    stroke = startStroke(view.tool === 'marker' ? { ...SETTINGS, thinning: 0 } : SETTINGS);
-    const c = view.tool === 'marker' ? (inkColor() & 0xffffff) | 0x5a000000 : inkColor(),
-      r = c & 255,
-      g = (c >> 8) & 255,
-      b = (c >> 16) & 255;
-    // Dark paper shows black ink as light grey and lightens colours a little, as the renderer does.
-    const lift = (v: number) => Math.round(v + (255 - v) * 0.18),
-      dark = view.dark && view.tool !== 'marker';
-    const color = !dark
-      ? `rgb(${r},${g},${b})`
-      : (0.3 * r + 0.59 * g + 0.11 * b) / 255 < 0.3
-        ? 'rgb(232,235,237)'
-        : `rgb(${lift(r)},${lift(g)},${lift(b)})`;
-    inkStyle = { key: crypto.randomUUID(), sent: 0, group: active, width: inkWidth(view.tool), color, argb: c };
-    if (predict && view.tool === 'pen' && e.pointerType === 'pen') inkStyle.predict = tipPredictor();
-    inkC.style.opacity = view.tool === 'marker' ? '0.35' : '1';
-    addSamples(e);
-    return;
-  }
+  if (view.tool !== 'select') return beginInk(e);
   if (!addMode && insideSelection(e.clientX, e.clientY)) {
     gesture = 'move';
     [grabX, grabY] = toWorld(e.clientX, e.clientY);
@@ -378,7 +500,7 @@ canvas.addEventListener('pointerdown', e => {
   }
   gesture = 'lasso';
   lasso = [e.clientX, e.clientY];
-});
+}
 canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId);
   if (!p) {
@@ -390,6 +512,7 @@ canvas.addEventListener('pointermove', e => {
   p.x = e.clientX;
   p.y = e.clientY;
   moved += Math.hypot(dx, dy);
+  if (e.pointerId === penId && switchPen(e)) return;
   if (gesture === 'blocked') return;
   if (gesture === 'erase') {
     eraseAt(e);
@@ -444,11 +567,8 @@ const release = (e: PointerEvent) => {
   const g = gesture;
   gesture = null;
   if (g === 'erase') {
-    if (e.type === 'pointerup') {
-      eraseAt(e);
-      erasePath(rub!.path, rub!.radius, rub!.whole);
-    }
-    cancelRub();
+    if (e.type === 'pointerup') eraseAt(e);
+    endErase(e.type === 'pointerup');
     return;
   }
   if (g === 'lasso') {
@@ -465,28 +585,7 @@ const release = (e: PointerEvent) => {
     }
     return;
   }
-  if (g === 'ink') {
-    if (!inkStyle) return;
-    const began = metrics && performance.now();
-    drawInk(true);
-    tip.removeAttribute('stroke');
-    const { pts, q } = stroke!.finish(),
-      { width, argb, key, group } = inkStyle;
-    stroke = inkStyle = null;
-    const s = appendStroke(pts, width, argb, 0, 0, q, { key, group });
-    record({
-      do: () => setHidden([s], [], false),
-      undo: () => {
-        cancelInk(key);
-        setHidden([s], [], true);
-      },
-    });
-    pendingInk = true;
-    if (argb >>> 24 < 255) dirty();
-    else redrawTimer = setTimeout(dirty, 250);
-    metrics?.lift(began!);
-    return;
-  }
+  if (g === 'ink') return finishInk();
   if (g === 'move') return commitDrag();
   if (view.editing && g !== 'view') return;
   const now = performance.now();
@@ -582,6 +681,9 @@ addEventListener('keyup', e => {
 });
 addEventListener('keydown', e => {
   if ($<HTMLDialogElement>('keys').open) return;
+  // Typing a colour code is not a shortcut. Esc closes an open popover first, natively.
+  if ((e.target as Element).matches?.('input:not([type]), input[type=text]')) return;
+  if (e.key === 'Escape' && document.querySelector(':popover-open')) return;
   const k = e.key,
     mod = e.ctrlKey || e.metaKey;
   if (mod && k.toLowerCase() === 'z' && view.editing) {

@@ -20,6 +20,8 @@ from storage import edits_lock
 
 rooms = {}
 views = {}  # room -> {socket: latest view message}
+secrets = {}  # socket -> the secret its page sent with its views. Never relayed.
+superseded = set()  # old sockets of pages that reconnected
 lock = threading.Lock()
 
 
@@ -50,6 +52,7 @@ def finite(values):
 
 def look(data, peer):
     view, viewer, name, follow = data['view'], data['viewer'], data.get('name', ''), data.get('follow')
+    secret = data.get('secret')
     if (
         not isinstance(view, list)
         or len(view) != 4
@@ -60,33 +63,46 @@ def look(data, peer):
         or not isinstance(name, str)
         or len(name) > 40
         or (follow is not None and not valid_id(follow))
+        or (secret is not None and not valid_id(secret))
     ):
         raise ValueError
-    return dict(peer=peer, view=view, viewer=viewer, name=name, follow=follow)
+    return dict(peer=peer, view=view, viewer=viewer, name=name, follow=follow, secret=secret)
 
 
-def remember(room, ws, outbox, message):
+def remember(room, ws, outbox, message, secret):
     """Keep a socket's latest view. Its first one also brings it everyone else's.
 
     A socket keeps the viewer id it first sent, so it can't steer another viewer's followers.
-    Returns False when another socket already holds that id, as a duplicated tab does."""
+    A page that reconnects before the server notices its old connection drop sends the same secret and
+    takes its id back. Returns False when another page holds the id, as a duplicated tab does."""
     with lock:
         seen = views.setdefault(room, {})
-        if ws in seen and seen[ws]['viewer'] != message['viewer']:
+        if ws in superseded or (ws in seen and seen[ws]['viewer'] != message['viewer']):
             raise ValueError
         if ws not in seen:
-            if any(other['viewer'] == message['viewer'] for other in seen.values()):
+            holder = next((other for other, m in seen.items() if m['viewer'] == message['viewer']), None)
+            if holder is not None and (secret is None or secrets.get(holder) != secret):
                 try:
-                    outbox.put_nowait(json.dumps(dict(taken=True)))
+                    outbox.put_nowait(json.dumps(dict(taken=message['viewer'])))
                 except queue.Full:
                     pass
                 return False
+            if holder is not None:
+                # Only the newest connection owns the id. The old one goes, and others hear it left.
+                del seen[holder]
+                rooms[room].pop(holder, None)
+                superseded.add(holder)
+                try:
+                    holder.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
             try:
                 for other in seen.values():
                     outbox.put_nowait(json.dumps(other))
             except queue.Full:
                 pass  # The rest arrive as those viewers move.
         seen[ws] = message
+        secrets[ws] = secret
     return True
 
 
@@ -172,7 +188,7 @@ def connect(handler, target):
                 return
             for raw in ws:
                 message = preview(raw, peer)
-                if 'view' not in message or remember(room, ws, outbox, message):
+                if 'view' not in message or remember(room, ws, outbox, message, message.pop('secret')):
                     publish(room, message, ws)
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
             ws.close(1008, 'Invalid ink')
@@ -180,6 +196,8 @@ def connect(handler, target):
             pass
         finally:
             with lock:
+                secrets.pop(ws, None)
+                superseded.discard(ws)
                 for table in rooms, views:
                     if room in table:
                         table[room].pop(ws, None)
