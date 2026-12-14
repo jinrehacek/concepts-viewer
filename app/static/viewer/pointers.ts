@@ -154,24 +154,24 @@ function drawInk(done = false) {
     inkCtx.fill();
     painted = 1;
   }
-  // With the handwriting filter off, contact can already be the last
-  // control. Complete the remaining half segment before hiding the tip.
-  if (done && painted === q.length && painted > 1) {
-    const i = painted - 1;
+  // Keep the last quadratic in the movable tip until its endpoint is known.
+  // When the filter reaches contact exactly, finish() won't append another point.
+  const atContact = style.x === pts.at(-2) && style.y === pts.at(-1);
+  const end = !done && atContact ? q.length - 2 : q.length - 1;
+  if (done && q.length === 2) {
     inkCtx.beginPath();
-    inkCtx.lineWidth = width * q[i];
-    inkCtx.moveTo((X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
-    inkCtx.lineTo(X(i), Y(i));
+    inkCtx.lineWidth = width * q[1];
+    inkCtx.moveTo(X(0), Y(0));
+    inkCtx.lineTo(X(1), Y(1));
     inkCtx.stroke();
   }
-  // Each quadratic ends halfway to the next report. Earlier pieces never need repainting.
-  for (; painted < q.length; painted++) {
-    const i = painted - 1;
+  for (; painted < end; painted++) {
+    const i = painted;
     inkCtx.beginPath();
     inkCtx.lineWidth = width * q[i];
-    if (!i) inkCtx.moveTo(X(0), Y(0));
+    if (i === 1) inkCtx.moveTo(X(0), Y(0));
     else inkCtx.moveTo((X(i - 1) + X(i)) / 2, (Y(i - 1) + Y(i)) / 2);
-    if (done && painted === q.length - 1) inkCtx.quadraticCurveTo(X(i), Y(i), X(i + 1), Y(i + 1));
+    if (done && i === q.length - 2) inkCtx.quadraticCurveTo(X(i), Y(i), X(i + 1), Y(i + 1));
     else inkCtx.quadraticCurveTo(X(i), Y(i), (X(i) + X(i + 1)) / 2, (Y(i) + Y(i + 1)) / 2);
     inkCtx.stroke();
   }
@@ -180,7 +180,7 @@ function drawInk(done = false) {
     tip.setAttribute('stroke-width', String(width * q[q.length - 1]));
     tip.setAttribute('opacity', inkC.style.opacity);
     if (style.raw) drawRawTip(style.raw);
-    else if (style.x !== pts.at(-2) || style.y !== pts.at(-1) || q.length > 1 || tip.hasAttribute('d'))
+    else if (!atContact || q.length > 1 || tip.hasAttribute('d'))
       drawRawTip({ clientX: (style.x! - view.cx) * view.z + W / 2, clientY: (style.y! - view.cy) * view.z + H / 2 });
   }
 }
@@ -223,11 +223,13 @@ function predictTip(e: Report) {
 // prediction can move the endpoint without repainting any committed ink.
 function drawRawTip({ clientX, clientY }: Pick<Report, 'clientX' | 'clientY'>) {
   const { pts } = stroke!;
-  const k = pts.length - 2,
+  const k = Math.min(2 * painted, pts.length - 2),
     x = (pts[k] - view.cx) * view.z + W / 2,
     y = (pts[k + 1] - view.cy) * view.z + H / 2;
-  const mx = k ? x + ((pts[k - 2] - pts[k]) * view.z) / 2 : x,
-    my = k ? y + ((pts[k - 1] - pts[k + 1]) * view.z) / 2 : y;
+  // The first quadratic starts at the initial sample, all others at a midpoint.
+  const weight = k === 2 ? 1 : 0.5;
+  const mx = k ? x + (pts[k - 2] - pts[k]) * view.z * weight : x,
+    my = k ? y + (pts[k - 1] - pts[k + 1]) * view.z * weight : y;
   tip.setAttribute('d', `M${mx} ${my} Q${x} ${y} ${clientX} ${clientY}`);
 }
 function addSamples(e: PointerEvent) {
@@ -684,7 +686,7 @@ addEventListener('keydown', e => {
   // Typing a colour code is not a shortcut. Esc closes an open popover first, natively.
   if ((e.target as Element).matches?.('input:not([type]), input[type=text]')) return;
   if (e.key === 'Escape' && document.querySelector(':popover-open')) return;
-  if ((e.target === $('strength') || e.target === $('response')) && e.key.startsWith('Arrow')) return;
+  if ((e.target as Element).matches?.('summary') && (e.key === ' ' || e.key.startsWith('Arrow'))) return;
   const k = e.key,
     mod = e.ctrlKey || e.metaKey;
   if (mod && k.toLowerCase() === 'z' && view.editing) {

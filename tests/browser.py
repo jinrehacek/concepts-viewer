@@ -247,6 +247,29 @@ def stroke_handoff(page, note, api):
     with page.expect_response(lambda r: r.request.method == 'PUT'):
         page.click('#undo')
 
+    # Zero filtering leaves the last sample at contact. The three-point curve
+    # crosses (375, 325), with no leftover midpoint arc at (400, 350).
+    page.click('#smooth')
+    page.click('#smoothing summary')
+    page.locator('#response').fill('0')
+    page.keyboard.press('Escape')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        pixels = page.evaluate("""() => {
+          __viewer.jump(1000, 1000, 1);
+          const send = (type, x, y) => document.querySelector('#c').dispatchEvent(new PointerEvent(type, {
+            pointerId: 55, pointerType: 'pen', buttons: type === 'pointerup' ? 0 : 1,
+            clientX: x, clientY: y, pressure: .5
+          }));
+          send('pointerdown', 300, 300);
+          send('pointermove', 400, 300);
+          send('pointermove', 400, 400);
+          send('pointerup', 400, 400);
+          const ctx = document.querySelector('#inkC').getContext('2d');
+          return [[375,325],[400,350]].map(([x,y]) => ctx.getImageData(x,y,1,1).data[3]);
+        }""")
+    assert pixels[0] > 0 and pixels[1] == 0, pixels
+    page.evaluate("localStorage.removeItem('penResponse')")
+
 
 def writing_tools(page, note, api):
     page.goto(note)
@@ -324,7 +347,16 @@ def writing_tools(page, note, api):
     page.evaluate("document.getElementById('colors').hidePopover()")
     assert page.locator('.swatch.on').get_attribute('data-c') == str(0xFF0088FF)
     page.click('#smooth')
-    page.click('#smoothing summary')
+    page.focus('#smoothing summary')
+    page.keyboard.press('Space')
+    assert page.is_visible('#response')
+    for shortcut in ('v', 'r', 'e'):
+        page.keyboard.press(shortcut)
+        assert not page.locator('#smoothing:popover-open').count()
+        if shortcut == 'e':
+            page.click('#pick')
+        page.click('[data-tool=pen]')
+        page.click('#smooth')
     assert page.input_value('#response') == '30'
     page.locator('#response').fill('72')
     assert page.input_value('#strength') == '0'

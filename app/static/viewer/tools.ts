@@ -1,4 +1,4 @@
-import { $ } from './boot.js';
+import { $, view } from './boot.js';
 
 // Tool settings belong to this device, like a pen case. They never go into the note's edits.
 // JSON.parse(null) gives null, so a missing key falls back.
@@ -88,6 +88,7 @@ export function syncTools(name: string, selectedWidth?: number | null) {
   tool = name;
   $('rubModes').hidden = name !== 'eraser';
   $('swatches').hidden = name === 'eraser';
+  if ((!view.editing || !presets[name]) && $('smoothing').matches(':popover-open')) $('smoothing').hidePopover();
   $('smooth').hidden = !presets[name];
   $('sizeControl').hidden = name === 'select' && selectedWidth == null;
   if ($('sizeControl').hidden) {
