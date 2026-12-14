@@ -94,13 +94,17 @@
   #sizeControl { gap: 6px; padding: 0 8px; height: 40px; }
   #size { width: min(25vw, 130px); margin: 0; accent-color: var(--blue); }
   #sizeValue { min-width: 62px; font-variant-numeric: tabular-nums; text-align: right; }
-  #layers { position: fixed; inset: auto auto calc(130px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
+  #layers, #peers { position: fixed; inset: auto auto calc(130px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%);
     margin: 0; padding: 0; border: 0; border-radius: 14px; color: var(--ink); background: var(--surface);
     width: min(360px, 96vw); max-height: 52vh; box-shadow: var(--shadow); }
   .layerRow .row { flex: 1; min-width: 0; }
   .layerRow .label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .layerRow .here, body:has(#layers:popover-open) #layersButton { color: var(--blue); }
   .layerRow .only { min-width: 52px; }
+  .people { display: flex; gap: 4px; padding: 0 10px; font-variant-numeric: tabular-nums; }
+  .people.on { color: var(--blue); }
+  #peers .you { border-top: 1px solid var(--edge); border-bottom: 0; font-weight: 500; }
+  #peers .you b { font-weight: 650; }
   #edit { overflow-x: auto; scrollbar-width: thin; }
   #strip { width: max-content; flex-wrap: wrap; justify-content: center; }
   @media (max-width: 470px) {

@@ -17,21 +17,22 @@ const isIdentity = m => Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Ma
 const metadata = new Map();
 function rememberInk({ id, p, q, w, c, t, s, h, layer, replayOrder, replaySource, ...extra }) {
   if (Object.keys(extra).length) metadata.set(id, extra);
+  else metadata.delete(id);
 }
 for (const stroke of edits.ink || []) rememberInk(stroke);
+const inkOf = s => {
+  const o = offsets[s], q = Array.from(Q.subarray(o, o + counts[s]));
+  const stroke = { ...metadata.get(inkIds[s]), id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] };
+  stroke.replayOrder = replayOrder[s];
+  if (replaySource[s] && replaySource[s] !== inkIds[s]) stroke.replaySource = replaySource[s];
+  if (q.some(v => v !== 128)) stroke.q = q;
+  if (layer[s] !== 'notes') stroke.layer = layer[s];
+  return stroke;
+};
 const snapshot = () => {
   const pack = map => Object.fromEntries([...map].filter(([, m]) => !isIdentity(m)).map(([k, m]) => [k, packMatrix(m)]));
   const ink = [];
-  for (let s = N0; s < strokeCount(); s++) {
-    if (removed.has(s)) continue;
-    const o = offsets[s], q = Array.from(Q.subarray(o, o + counts[s]));
-    const stroke = { ...metadata.get(inkIds[s]), id: inkIds[s], p: Array.from(P.subarray(2 * o, 2 * (o + counts[s])), v => Math.round(v * 100) / 100), w: widths[s], c: colors[s], s: !!(straight[s] & STRAIGHT), h: !!(straight[s] & WASH), t: times[s] };
-    stroke.replayOrder = replayOrder[s];
-    if (replaySource[s] && replaySource[s] !== inkIds[s]) stroke.replaySource = replaySource[s];
-    if (q.some(v => v !== 128)) stroke.q = q;
-    if (layer[s] !== 'notes') stroke.layer = layer[s];
-    ink.push(stroke);
-  }
+  for (let s = N0; s < strokeCount(); s++) if (!removed.has(s)) ink.push(inkOf(s));
   // Unchanged source names belong to the manifest, including names longer than the editor limit.
   const layers = Object.fromEntries(names);
   for (const { id, name } of imported) if (layers[id] === name) delete layers[id];
@@ -65,4 +66,4 @@ const saves = createSaveQueue({
 });
 const save = () => { if (!archived) saves.schedule(); };
 
-export { saves, save, isIdentity, snapshot, REJOIN, rememberInk, onMerge, reloadMerged };
+export { saves, save, isIdentity, snapshot, REJOIN, rememberInk, onMerge, reloadMerged, inkOf };
