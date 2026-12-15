@@ -71,6 +71,9 @@ class LiveTest(unittest.TestCase):
         for ws in a, b:
             self.assertEqual(json.loads(ws.recv(2)), {'rev': 0})
         a.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-a', secret='page-a')))
+        # A's frames are handled in order, so once B sees A's ink, the server holds A's view and A owns the id.
+        a.send(json.dumps(dict(key='barrier', p=[0, 0], w=1, c=0)))
+        self.assertEqual(json.loads(b.recv(2))['key'], 'barrier')
         # A duplicated tab starts with the same id but not the page's secret. It is asked for a new id, once per view
         # it sent before the answer, and nobody sees the copy.
         for _ in range(2):
