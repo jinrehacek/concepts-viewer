@@ -194,17 +194,26 @@ def wait_js(page, script, what):
 def controlled(page, note):
     """The worker controls the page and has kept everything the page loaded, as a reader would wait for."""
     page.wait_for_function('() => navigator.serviceWorker.controller !== null')
-    wait_js(
-        page,
-        f"""async () => {{
-          const cache = await caches.open('{CACHE}');
-          const urls = [location.href, ...performance.getEntriesByType('resource').map(e => e.name)]
-            .filter(u => u.startsWith(location.origin) && !u.includes('/live') && !u.includes('/api/notes/'));
-          const hits = await Promise.all(urls.map(u => cache.match(u, {{ignoreVary: true}})));
-          return hits.every(Boolean) && !!(await cache.match('{note}notes.bin'));
-        }}""",
-        'the copy of everything the page loaded',
-    )
+    missing = []
+
+    def kept():
+        missing[:] = page.evaluate(
+            f"""async () => {{
+              const cache = await caches.open('{CACHE}');
+              const loaded = performance.getEntriesByType('resource').map(e => e.name);
+              const urls = [location.href, ...loaded, '{note}notes.bin']
+                .filter(u => !u.startsWith('http') || u.startsWith(location.origin))
+                .filter(u => !u.includes('/live') && !u.includes('/api/notes/'));
+              const hits = await Promise.all(urls.map(u => cache.match(u, {{ignoreVary: true}})));
+              return urls.filter((u, i) => !hits[i]);
+            }}"""
+        )
+        return not missing
+
+    try:
+        wait_until(kept, 'the copy of everything the page loaded', page=page)
+    except AssertionError as error:
+        raise AssertionError(f'{error}, missing {missing}') from None
 
 
 def edit(page):
@@ -559,6 +568,59 @@ def hanging_network(device, server):
     page.close()
 
 
+def fresh_after_idle(device, server):
+    """Online, requests keep getting the server's answer past the worker's patience, not the copy."""
+    note = server.upload('Idle')
+    page = device.page(note)
+    controlled(page, note)
+    for _ in range(7):
+        assert not page.evaluate("fetch('notes.json').then(r => r.headers.has('X-Concepts-Offline'))"), 'the copy'
+        page.wait_for_timeout(1000)
+    page.close()
+
+
+def slow_first_visit(device, server):
+    """On the first visit, notes.bin is still loading when the worker takes over. It is kept all the same."""
+    note = server.upload('Slow')
+
+    def late(route):
+        time.sleep(1.5)
+        route.continue_()
+
+    device.context.route('**/notes.bin', late)
+    page = device.page(note)
+    controlled(page, note)
+    device.context.unroute('**/notes.bin')
+    device.offline(True)
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    device.offline(False)
+    page.close()
+
+
+def list_retries(device, server):
+    """The notes list keeps trying to send kept work while the server is away. The device stays online, so no
+    online event tells it the server is back."""
+    note = server.upload('Retry')
+    page = device.page('/')
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    server.stop()
+    try:
+        home = device.page('/')
+    finally:
+        server.start()
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the list to send the stroke', 20, page=home)
+    home.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -593,6 +655,9 @@ def main():
         drained_from_list,
         replaced_then_offline,
         hanging_network,
+        fresh_after_idle,
+        slow_first_visit,
+        list_retries,
         deleted_note,
     ]
     only = set(sys.argv[1:])
