@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronRight, CirclePlus, PenLine, Redo2, Search, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Drawing, titles } from './Drawings';
 import './style.css';
@@ -22,17 +22,20 @@ function App() {
   const [history, save] = useState<Record<number, Stroke[]>>({});
   const [redo, remember] = useState<Stroke[]>([]);
   const [draft, draw] = useState<Stroke | null>(null);
+  // Pointer capture can end before React paints the last move.
+  const pen = useRef<{ id: number; stroke: Stroke } | null>(null);
   const entries = titles
     .map((name, id) => ({ name, id }))
     .filter((e) => e.name.toLowerCase().includes(query.trim().toLowerCase()));
   const strokes = active === null ? [] : (history[active] ?? []);
   function enter(id: number | null) {
+    pen.current = null;
     open(id);
     remember([]);
     draw(null);
   }
-  function update(next: Stroke[]) {
-    if (active !== null) save({ ...history, [active]: next });
+  function update(change: (current: Stroke[]) => Stroke[]) {
+    if (active !== null) save((prev) => ({ ...prev, [active]: change(prev[active] ?? []) }));
   }
   const study = (
     <nav aria-label="Layout study">
@@ -100,21 +103,25 @@ function App() {
             aria-label="Drawing area"
             viewBox="-70 -35 500 284"
             onPointerDown={(e) => {
-              if (!e.isPrimary || e.button !== 0) return;
+              if (pen.current || !e.isPrimary || e.button !== 0) return;
               e.currentTarget.setPointerCapture(e.pointerId);
-              draw({ color, d: 'M' + coordinates(e) + 'l.1 .1' });
+              const stroke = { color, d: 'M' + coordinates(e) + 'l.1 .1' };
+              pen.current = { id: e.pointerId, stroke };
+              draw(stroke);
             }}
             onPointerMove={(e) => {
-              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-              const line = 'L' + coordinates(e);
-              draw((old) => old && { ...old, d: old.d + line });
+              const current = pen.current;
+              if (current?.id !== e.pointerId) return;
+              current.stroke = { ...current.stroke, d: current.stroke.d + 'L' + coordinates(e) };
+              draw(current.stroke);
             }}
-            onLostPointerCapture={() => {
-              if (draft) {
-                update([...strokes, draft]);
-                remember([]);
-                draw(null);
-              }
+            onLostPointerCapture={(e) => {
+              if (pen.current?.id !== e.pointerId) return;
+              const { stroke } = pen.current;
+              pen.current = null;
+              update((current) => [...current, stroke]);
+              remember([]);
+              draw(null);
             }}
           >
             {active < titles.length && <Drawing index={active} />}
@@ -148,7 +155,7 @@ function App() {
               disabled={!strokes.length}
               onClick={() => {
                 remember([...redo, strokes[strokes.length - 1]]);
-                update(strokes.slice(0, -1));
+                update((current) => current.slice(0, -1));
               }}
             >
               <Undo2 />
@@ -157,7 +164,7 @@ function App() {
               aria-label="Redo"
               disabled={!redo.length}
               onClick={() => {
-                update([...strokes, redo[redo.length - 1]]);
+                update((current) => [...current, redo[redo.length - 1]]);
                 remember(redo.slice(0, -1));
               }}
             >

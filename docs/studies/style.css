@@ -335,6 +335,8 @@ aside {
   aside select {
     padding: 0 7px;
   }
+}
+@media (max-width: 540px), (max-height: 380px) {
   .mode1 aside {
     bottom: 18px;
     left: 50%;
