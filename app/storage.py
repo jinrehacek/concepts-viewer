@@ -58,6 +58,18 @@ def sync_dir(path):
         os.close(fd)
 
 
+def sync_tree(root):
+    """Put every file and folder under root on disk, so a renamed folder never arrives with empty files."""
+    for folder, _, files in os.walk(root):
+        for name in files:
+            fd = os.open(f'{folder}/{name}', os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        sync_dir(folder)
+
+
 def write_json(path, obj):
     # A temp file of its own, so two requests writing at once can't interleave into one file.
     folder = os.path.dirname(path) or '.'
@@ -80,6 +92,7 @@ def install(ident, built):
     with edits_lock:
         target = f'{NOTES}/{ident}'
         if not os.path.isdir(target):
+            sync_tree(built)
             os.rename(built, target)
             sync_dir(NOTES)
             return
@@ -108,11 +121,14 @@ def install(ident, built):
         # A -> B -> A still starts a fresh edit history.
         meta['generation'] = old_meta.get('generation', old_meta.get('fingerprint')) if same else str(uuid.uuid4())
         write_json(f'{built}/notes.json', meta)
+        # The copied edits must be on disk before the old folder, their only other copy, can go.
+        sync_tree(built)
 
         # Keep the previous directory outside request cleanup until the swap commits.
         key = 'same' if same else str(uuid.uuid4())
         pending = f'{PENDING}/{ident}.{key}'
         os.rename(target, pending)
+        sync_dir(PENDING)
         try:
             os.rename(built, target)
         except BaseException:
@@ -127,10 +143,13 @@ def finish_swap(ident, key):
     target = f'{NOTES}/{ident}'
     if not os.path.exists(target):
         os.rename(pending, target)
+        sync_dir(NOTES)
     elif key == 'same':
         shutil.rmtree(pending)
     else:
         os.rename(pending, f'{ARCHIVE}/{key}')
+        sync_dir(ARCHIVE)
+    sync_dir(PENDING)
 
 
 def initialize():
@@ -192,11 +211,13 @@ def upgrade_notes():
             if m.get('format', 0) >= exporter.FORMAT or not os.path.exists(f'{base}/source.concepts'):
                 continue
             work = tempfile.mkdtemp(dir=TMP)
-            exporter.export(f'{base}/source.concepts', m['title'], f'{work}/note')
-            stamp(f'{work}/note', ident, m.get('source'))
-            shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
-            install(ident, f'{work}/note')
-            shutil.rmtree(work, ignore_errors=True)
+            try:
+                exporter.export(f'{base}/source.concepts', m['title'], f'{work}/note')
+                stamp(f'{work}/note', ident, m.get('source'))
+                shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
+                install(ident, f'{work}/note')
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
             print(f'upgraded {ident}', flush=True)
         except Exception:
             traceback.print_exc()

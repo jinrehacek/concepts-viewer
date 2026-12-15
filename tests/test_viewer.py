@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import struct
 import tempfile
 import threading
@@ -150,6 +151,36 @@ class Notes(unittest.TestCase):
         storage.initialize()
         self.assertTrue(self.target.exists())
         self.assertFalse(os.listdir(storage.TMP))
+
+    def test_recovery_after_the_swap(self):
+        """A crash after the new folder took the note's place: the old copy is archived, or dropped if it held
+        the same drawing, whose edits were copied across before the swap."""
+        self.save(ink('a'), 0)
+        key = str(uuid.uuid4())
+        for name in (f'{IDENT}.same', f'{IDENT}.{key}'):
+            shutil.copytree(self.target, Path(storage.PENDING) / name)
+        storage.initialize()
+        self.assertFalse(os.listdir(storage.PENDING))
+        self.assertEqual(edits.read_edits(self.target)['ink'], ink('a')['ink'])
+        self.assertEqual(edits.read_edits(Path(storage.ARCHIVE) / key)['ink'], ink('a')['ink'])
+
+    def test_replacement_is_on_disk_before_the_old_copy_goes(self):
+        self.save(ink('a'), 0)
+        synced, fsync = set(), os.fsync
+
+        def record(fd):
+            synced.add(os.readlink(f'/proc/self/fd/{fd}'))
+            fsync(fd)
+
+        built = self.build()
+        with patch('os.fsync', record):
+            storage.install(IDENT, built)
+        expected = {str(p.relative_to(self.target)) for p in self.target.rglob('*')} | {'.'}
+        # write_json syncs its temporary file before renaming it over notes.json
+        got = {os.path.relpath(p, built) for p in synced if p.startswith(str(built)) and not p.endswith('.tmp')}
+        self.assertEqual(got, expected)
+        self.assertIn('edits.json', got)
+        self.assertIn(storage.PENDING, synced)
 
     def test_upgrade_preserves_edits_and_never_downgrades(self):
         self.save(ink('a'), 0)

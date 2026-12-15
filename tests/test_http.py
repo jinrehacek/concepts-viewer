@@ -253,6 +253,34 @@ class Http(unittest.TestCase):
                 connect(f'ws://{self.host}/n/{ident}/live', origin=self.url)
             self.assertEqual(refused.exception.response.status_code, 400)
 
+    def test_upload_survives_a_client_that_hangs_up(self):
+        """A client that leaves while its upload is being built doesn't stop the build or leak its work folder."""
+        export, building = storage.exporter.export, threading.Event()
+
+        def slow_export(*args):
+            building.set()
+            time.sleep(0.5)
+            return export(*args)
+
+        body = drawing()
+        with patch.object(storage.exporter, 'export', slow_export):
+            conn = http.client.HTTPConnection(self.host, timeout=10)
+            conn.putrequest('POST', '/api/notes')
+            for k, v in {**WRITE, 'X-Filename': 'Gone.concepts', 'Content-Length': str(len(body))}.items():
+                conn.putheader(k, v)
+            conn.endheaders()
+            conn.send(body)
+            self.assertTrue(building.wait(5))
+            conn.close()
+            started = time.monotonic()
+            self.assertEqual(self.request('GET', '/healthz')[0].status, 200)
+            self.assertLess(time.monotonic() - started, 0.3)
+            deadline = time.monotonic() + 10
+            while not (self.root / 'notes' / IDENT).exists() or any((self.root / 'tmp').iterdir()):
+                self.assertLess(time.monotonic(), deadline, 'the build stopped or left its work folder')
+                time.sleep(0.05)
+        self.assertEqual(json.loads(self.request('GET', f'/n/{IDENT}/notes.json')[1])['title'], 'Gone')
+
     def test_live_refusals(self):
         ident = self.upload()['id']
         missing = f'ws://{self.host}/n/{"b" * 32}/live?drawing=x'
