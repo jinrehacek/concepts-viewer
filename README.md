@@ -41,7 +41,12 @@ The server reads these environment variables:
 | `ALLOWED_HOSTS` | `*` | Comma-separated host names the server answers to |
 | `SECRET_KEY` | random per start | Not used yet. Sessions or accounts will need a fixed one |
 
-`compose.yaml` sets `HOME_LINK` and `SHOW_PALETTE` for the maintainer's instance. Change them in your copy.
+`compose.yaml` defaults `HOME_LINK` and `SHOW_PALETTE` to the maintainer's instance. That gives a footer link to the
+maintainer's server and a link to their colour legend. To turn both off, put this in a `.env` file next to
+`compose.yaml`:
+
+    HOME_LINK=
+    SHOW_PALETTE=0
 
 ### Data folder
 
