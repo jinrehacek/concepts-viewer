@@ -116,7 +116,15 @@ let base = outbox.base,
   unkept = false,
   troubled = false;
 
-async function keep({ attempt, draft, revision, continuation }: Kept<string>) {
+// One write at a time, in order: two at once would both ask for the record's lock, and the second would wait forever.
+let keeping = Promise.resolve();
+function keep(kept: Kept<string>) {
+  const write = keeping.then(() => keepOnce(kept));
+  keeping = write;
+  return write;
+}
+
+async function keepOnce({ attempt, draft, revision, continuation }: Kept<string>) {
   try {
     if (!attempt && !draft) {
       if (release) await deleteRecord(outbox.key);

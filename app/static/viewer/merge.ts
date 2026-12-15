@@ -8,7 +8,20 @@ type Ink = { id: string; [field: string]: unknown };
 const MAPS = ['strokes', 'images', 'colors', 'layers', 'assignments', 'widths'];
 const ALWAYS = ['strokes', 'images', 'colors'];
 const SETS = ['hidden', 'hiddenImages'];
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Equality as Python's ==: arrays in order, objects whatever order their keys were written in. Records saved by
+// other clients keep their own key order, and the viewer rebuilds its own.
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => same(x, (b as unknown[])[i]));
+  const ka = Object.keys(a),
+    kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every(k => Object.hasOwn(b, k) && same((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+  );
+}
 const map = (state: State, kind: string) => (state[kind] || {}) as Record<string, unknown>;
 
 export function mergeEdits(base: State, mine: State, theirs: State): State {

@@ -176,3 +176,11 @@ test('merge: a state nobody changed comes back as theirs', () => {
   };
   assert.deepEqual(mergeEdits({}, {}, theirs), theirs);
 });
+
+test('merge: a stroke whose fields come in another order is unchanged', () => {
+  const saved = { id: 'a', t: 0, c: 0, w: 1, p: [0, 0, 1, 1] };
+  const rebuilt = { id: 'a', p: [0, 0, 1, 1], w: 1, c: 0, t: 0 };
+  const theirs = { ink: [{ ...saved, c: 3 }] };
+  assert.deepEqual(mergeEdits({ ink: [saved] }, { ink: [rebuilt] }, theirs).ink, theirs.ink);
+  assert.deepEqual(mergeEdits({ ink: [saved] }, { ink: [rebuilt] }, { ink: [] }).ink, []);
+});

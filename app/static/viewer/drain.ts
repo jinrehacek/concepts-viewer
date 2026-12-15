@@ -1,6 +1,7 @@
 // Sending saves and the records tabs left behind. No viewer state: the notes list drains records too.
 import { type Attempt, type OutboxRecord, claimOrphans, deleteRecord, newId, putRecord } from './outbox.js';
 import { mergeEdits } from './merge.js';
+import { cacheEdits } from '../offline.js';
 
 /** Why a save failed. `retry` is true when trying again later can work. 'replaced' and 'expired' are the
  * server's own words: the drawing changed under the edits, or it no longer has the revision they start from. */
@@ -76,6 +77,7 @@ async function mergeOnto(record: OutboxRecord, mine: string) {
 
 /** Sends everything in a record, updating it in place and on disk after each step, then deletes it. */
 export async function drainRecord(record: OutboxRecord) {
+  let sent = false;
   for (;;) {
     const attempt = record.attempt;
     if (attempt) {
@@ -84,14 +86,30 @@ export async function drainRecord(record: OutboxRecord) {
         result = await putEdits(record.note, record.generation, attempt);
       } catch (error) {
         if ((error as Error).message !== 'expired') throw error;
-        await mergeOnto(record, attempt.body);
+        // The draft holds everything the attempt does, and what came after it.
+        await mergeOnto(record, record.draft ?? attempt.body);
         continue;
       }
       Object.assign(record, { attempt: null, base: attempt.body, rev: result.rev, continuation: result.merged });
       await putRecord(record);
+      sent = true;
     } else if (record.draft !== null) await mergeOnto(record, record.draft);
-    else return deleteRecord(record.key);
+    else {
+      if (sent) await refreshCopy(record);
+      return deleteRecord(record.key);
+    }
   }
+}
+
+// The offline copy of the note's edits still predates what was just sent, and with the record gone nothing else on
+// this device would show the sent work offline. A merged save didn't end at the record's state: ask the server.
+async function refreshCopy(record: OutboxRecord) {
+  try {
+    const { rev, state } = record.continuation
+      ? await fetchEdits(record.note, record.generation)
+      : { rev: record.rev, state: null };
+    await cacheEdits(record.note, record.generation, state ? JSON.stringify(state) : record.base, rev);
+  } catch {}
 }
 
 /** Sends the records of closed tabs. Stops at the first sign of being offline. Records the server refuses for

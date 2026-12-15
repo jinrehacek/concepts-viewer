@@ -13,7 +13,14 @@ export async function cacheEdits(note: string, generation: string, state: string
     const cache = await caches.open(CACHE);
     await cache.put(
       `/n/${note}/edits.json`,
-      new Response(body, { headers: { 'Content-Type': 'application/json', 'X-Concepts-Drawing': generation } }),
+      new Response(body, {
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Concepts-Drawing': generation,
+          // As sw.ts stamps its copies.
+          'X-Concepts-Fetched': String(Date.now()),
+        },
+      }),
     );
   } catch {}
 }

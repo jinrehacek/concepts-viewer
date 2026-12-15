@@ -48,13 +48,17 @@ async function forget(cache: Cache, keep: (note: string) => boolean) {
   }
 }
 
+// When the request for a copy started. A new drawing's files can arrive before its notes.json does.
+const FETCHED = 'X-Concepts-Fetched';
+const fetchedAt = (response: Response | undefined) => Number(response?.headers.get(FETCHED)) || 0;
+
 const generationOf = async (response: Response | undefined) => {
   const meta = await response?.json().catch(() => null);
   return meta ? String(meta.generation || meta.fingerprint) : null;
 };
 
-/** Keep a good reply, and drop copies the reply shows are out of date. */
-async function store(cache: Cache, request: Request, response: Response) {
+/** Keep a good reply, and drop copies the reply shows are out of date. `started` is when its request went out. */
+async function store(cache: Cache, request: Request, response: Response, started: number) {
   const url = new URL(request.url),
     path = url.pathname,
     note = path.match(NOTE)?.[1];
@@ -72,15 +76,23 @@ async function store(cache: Cache, request: Request, response: Response) {
       await forget(cache, id => listed.has(id));
     }
   }
-  // A replaced drawing: never pair its new notes.json with the old notes.bin or edits.
+  // A replaced drawing: never pair its new notes.json with the old notes.bin or edits. Files requested since this
+  // notes.json went out are the new drawing's, so they stay, and so does the page, which is the same for any drawing.
   if (note && path.endsWith('/notes.json')) {
     const [before, after] = await Promise.all([
       generationOf(await cache.match(request)),
       generationOf(response.clone()),
     ]);
-    if (before && after && before !== after) await forget(cache, id => id !== note);
+    if (before && after && before !== after)
+      for (const old of await cache.keys()) {
+        const oldPath = new URL(old.url).pathname;
+        if (oldPath.match(NOTE)?.[1] !== note || oldPath === `/n/${note}/`) continue;
+        if (fetchedAt(await cache.match(old)) < started) await cache.delete(old);
+      }
   }
-  await cache.put(request, response);
+  const headers = new Headers(response.headers);
+  headers.set(FETCHED, String(started));
+  await cache.put(request, new Response(response.body, { status: 200, statusText: response.statusText, headers }));
 }
 
 /** The copy of a request, marked as coming from this device. An unseen note's page falls back to any viewer page:
@@ -98,9 +110,10 @@ async function copy(cache: Cache, request: Request) {
 }
 
 async function networkFirst(event: FetchEvent) {
-  const cache = await caches.open(CACHE);
+  const cache = await caches.open(CACHE),
+    started = Date.now();
   const network = fetch(event.request).then(async response => {
-    await store(cache, event.request, response.clone()).catch(() => {});
+    await store(cache, event.request, response.clone(), started).catch(() => {});
     return response;
   });
   event.waitUntil(network.catch(() => {}));
@@ -133,9 +146,10 @@ self.addEventListener('message', event => {
         urls.map(async href => {
           const url = new URL(String(href), location.origin);
           if (!cacheable(url) || (await cache.match(url.href, { ignoreVary: true }))) return;
-          const request = new Request(url.href);
+          const request = new Request(url.href),
+            started = Date.now();
           await fetch(request)
-            .then(response => store(cache, request, response))
+            .then(response => store(cache, request, response, started))
             .catch(() => {});
         }),
       );

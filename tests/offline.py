@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -305,7 +306,8 @@ def remote_while_offline(device, server):
 
 
 def history_expired(device, server):
-    """Offline for longer than the server keeps history: the edits merge on this device after a reload."""
+    """Offline for longer than the server keeps history: the edits merge on this device after a reload. The second
+    stroke waits behind the first, unanswered save, and goes out with it."""
     note = server.upload('Expired')
     page = device.page(note)
     controlled(page, note)
@@ -313,15 +315,18 @@ def history_expired(device, server):
     device.offline(True)
     draw(page, 300)
     wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    wait_until(lambda: outbox(page)[0]['attempt'] is not None, 'the failed save kept')
+    draw(page, 360)
+    wait_until(lambda: kept_strokes(page) == [2], 'the newer stroke kept as a draft')
     state, rev = {'ink': []}, 0
     for k in range(55):  # more than edits.KEEP_REVISIONS
         state['ink'].append(stroke(f'r{k}', 600 + k))
         rev = server.put(note, state, rev)['rev']
     device.offline(False)
     page.evaluate("dispatchEvent(new Event('online'))")
-    wait_until(lambda: len(server.edits(note)['ink']) == 56, 'the device-side merge')
+    wait_until(lambda: len(server.edits(note)['ink']) == 57, 'the device-side merge')
     page.wait_for_selector('#c.ready')
-    page.wait_for_function('() => window.__viewer?.state().ink === 56')
+    page.wait_for_function('() => window.__viewer?.state().ink === 57')
     wait_until(lambda: outbox(page) == [], 'the outbox to empty')
     page.close()
 
@@ -465,6 +470,61 @@ def storage_full(device, server):
     page.close()
 
 
+def drained_from_list(device, server):
+    """The notes list sends what a tab closed offline left. Reopening the note offline afterwards shows it."""
+    note = server.upload('Drained')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    home = device.page('/')
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the notes list to send the stroke', page=home)
+    wait_until(lambda: outbox(home) == [], 'the outbox to empty', page=home)
+    device.offline(True)
+    home.goto(note)
+    home.wait_for_selector('#c.ready')
+    assert ink(home) == 1, 'the offline copy shows the sent stroke'
+    device.offline(False)
+    home.close()
+
+
+def replaced_then_offline(device, server):
+    """A note reopened online after its drawing was replaced keeps the new drawing's files for offline use, even when
+    they arrive before its notes.json."""
+    note = server.upload('Swap')
+    page = device.page(note)
+    controlled(page, note)
+    page.close()
+    assert server.upload('Swap', x=40) == note
+
+    def late(route):
+        time.sleep(0.3)  # notes.bin and edits.json land first
+        route.continue_()
+
+    device.context.route('**/notes.json', late)
+    page = device.page(note)
+    controlled(page, note)
+    device.context.unroute('**/notes.json')
+    meta = server.call('GET', note + 'notes.json')[0]
+    generation = meta.get('generation', meta['fingerprint'])
+    page.wait_for_function(
+        f"""() => caches.open('{CACHE}').then(c => c.match('{note}notes.json')).then(r => r && r.json())
+          .then(m => (m?.generation || m?.fingerprint) === '{generation}')"""
+    )
+    device.offline(True)
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    assert (
+        page.evaluate("fetch('notes.json').then(r => r.json()).then(m => m.generation || m.fingerprint)") == generation
+    )
+    device.offline(False)
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -494,6 +554,8 @@ def main():
         server_restart,
         replaced_while_offline,
         storage_full,
+        drained_from_list,
+        replaced_then_offline,
         deleted_note,
     ]
     only = set(sys.argv[1:])
@@ -507,8 +569,12 @@ def main():
                     scenario(device, server)
                 except BaseException:
                     # What the pages said, and what they show, help more than the timeout.
+                    traceback.print_exc()
                     for page in device.context.pages:
-                        print(page.url, page.evaluate("document.getElementById('status')?.textContent"))
+                        try:
+                            print(page.url, page.evaluate("document.getElementById('status')?.textContent"))
+                        except Exception as error:
+                            print(page.url, error)
                     print('\n'.join(line for line in device.log if 'GL Driver' not in line)[-4000:])
                     raise
                 finally:
