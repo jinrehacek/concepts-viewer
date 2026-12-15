@@ -16,7 +16,6 @@ interface Drop {
   ref: string | null;
   after: boolean;
   line?: Element | null;
-  indent?: boolean;
   onto?: HTMLElement;
 }
 
@@ -32,7 +31,6 @@ const ICON = {
   del: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg>',
   ren: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5Z"/></svg>',
   grip: '<svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="4.5" cy="3" r="1.2"/><circle cx="9.5" cy="3" r="1.2"/><circle cx="4.5" cy="7" r="1.2"/><circle cx="9.5" cy="7" r="1.2"/><circle cx="4.5" cy="11" r="1.2"/><circle cx="9.5" cy="11" r="1.2"/></svg>',
-  chev: '<svg class="chev" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 7.5l5 5 5-5"/></svg>',
   folder: '<svg class="ficon" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5v9.5h15V7.5H9.5L8 5.5Z"/></svg>',
 };
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string) => {
@@ -46,7 +44,11 @@ const action = (cls: string, title: string, label: string, icon: string, fn: () 
   b.type = 'button';
   b.title = title;
   b.setAttribute('aria-label', label);
-  b.onclick = fn;
+  b.append(title);
+  b.onclick = () => {
+    b.closest<HTMLElement>('[popover]')?.hidePopover();
+    fn();
+  };
   return b;
 };
 
@@ -88,6 +90,56 @@ async function refresh() {
   render();
 }
 
+const search = $<HTMLInputElement>('search');
+const query = () => search.value.trim().toLowerCase();
+search.oninput = render;
+$('clear').onclick = () => {
+  search.value = '';
+  render();
+  search.focus();
+};
+
+// Only file new drawings. A re-upload keeps its existing place.
+export async function fileNewDrawing(url: string, folder: string) {
+  const id = url.split('/')[2];
+  if (!layout.folders[folder] || notes.has(id)) return;
+  if (!layout.folders[folder].notes.includes(id)) layout.folders[folder].notes.unshift(id);
+  await save();
+}
+
+function actions(row: HTMLElement, title: string, ...items: HTMLElement[]) {
+  const more = el(
+    'button',
+    'more',
+    '<svg viewBox="0 0 20 20" aria-hidden="true"><path stroke-width="3" d="M4 10h.01M10 10h.01M16 10h.01"/></svg>',
+  );
+  more.setAttribute('aria-label', 'Actions for ' + title);
+  const menu = el('div', 'actions');
+  menu.popover = 'auto';
+  menu.append(...items);
+  more.popoverTargetElement = menu;
+  // Touch combines the drag handle and menu to leave the preview unobstructed.
+  const grip = row.querySelector<HTMLElement>('.grip')!;
+  if (!grip.hidden && matchMedia('(pointer:coarse)').matches) {
+    more.title = 'Tap for actions or drag to move';
+    more.onpointerdown = grip.onpointerdown;
+    more.style.touchAction = 'none';
+    grip.hidden = true;
+  }
+  menu.ontoggle = () => {
+    if (!menu.matches(':popover-open')) return;
+    const rect = more.getBoundingClientRect();
+    menu.style.left = Math.max(4, rect.right - menu.offsetWidth) + 'px';
+    menu.style.top = Math.max(4, Math.min(rect.bottom, innerHeight - menu.offsetHeight - 6)) + 'px';
+  };
+  row.oncontextmenu = event => {
+    if (menu.contains(event.target as Node)) return;
+    event.preventDefault();
+    menu.showPopover();
+  };
+  row.append(more, menu);
+}
+
 function noteRow(row: NoteRow, parent: string | null) {
   const li = el('li', 'row note'),
     a = el('a'),
@@ -97,81 +149,112 @@ function noteRow(row: NoteRow, parent: string | null) {
   li.dataset.id = row.id;
   li.dataset.parent = parent || '';
   a.href = `/n/${row.id}/`;
+  a.onclick = () => rememberFolder(a.pathname);
   name.textContent = row.title;
-  const parts = [
-    plural(row.stats.strokes, 'stroke'),
-    plural(row.stats.images, 'image'),
-    new Date(row.uploaded * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
-  ];
-  parts.forEach((text, i) => {
-    if (i) meta.append(Object.assign(el('span', 'sig'), { textContent: ' · ' }));
-    meta.append(Object.assign(el('span', 'part'), { textContent: text }));
-  });
-  a.append(name, meta);
+  const paper = el('span', 'paper'),
+    img = el('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.onerror = () => {
+    paper.textContent = 'Preview unavailable';
+  };
+  img.draggable = false;
+  img.src = a.href + 'preview.png';
+  paper.append(img);
+  meta.textContent = new Date(row.uploaded * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  a.title = [row.title, plural(row.stats.strokes, 'imported stroke'), plural(row.stats.images, 'image')].join(' · ');
+  a.append(paper, name, meta);
+  if (query() && parent) a.append(Object.assign(el('small'), { textContent: layout.folders[parent].name }));
   grip.title = 'Drag to move';
+  grip.hidden = !!query();
   grip.onpointerdown = e => startDrag(e, li, 'note', row.id);
-  li.append(
-    grip,
-    a,
-    action('ren', 'Rename', `Rename ${row.title}`, ICON.ren, () => rename(row)),
-    action('del', 'Delete', `Delete ${row.title}`, ICON.del, () => remove(row)),
+  li.append(a, grip);
+  const move = el('select');
+  move.setAttribute('aria-label', 'Move to folder');
+  move.add(new Option('Move to…', '', true, true));
+  move.options[0].disabled = true;
+  if (parent) move.add(new Option('My library', ''));
+  for (const [id, f] of Object.entries(layout.folders)) if (id !== parent) move.add(new Option(f.name, id));
+  move.hidden = move.length === 1;
+  move.onchange = () => place(row.id, { into: move.value, ref: null, after: true });
+  actions(
+    li,
+    row.title,
+    action('ren', 'Rename', 'Rename ' + row.title, ICON.ren, () => rename(row)),
+    move,
+    action('del', 'Delete', 'Delete ' + row.title, ICON.del, () => remove(row)),
   );
   return li;
 }
 
 function folderItem(fid: string) {
   const f = layout.folders[fid],
-    li = el('li', 'folder' + (f.open ? '' : ' closed')),
-    head = el('div', 'row fhead'),
-    fold = el('button', 'fold'),
+    li = el('li', 'row note folder'),
+    a = el('a'),
     grip = el('span', 'grip', ICON.grip);
   li.dataset.folder = fid;
-  head.dataset.folder = fid;
-  fold.type = 'button';
-  fold.setAttribute('aria-expanded', String(f.open));
-  fold.innerHTML = ICON.chev + ICON.folder;
-  fold.append(
+  a.href = '#' + fid;
+  a.append(
+    el('span', 'paper', ICON.folder),
     Object.assign(el('span', 'name'), { textContent: f.name }),
-    Object.assign(el('span', 'meta'), { textContent: plural(f.notes.length, 'note') }),
+    Object.assign(el('span', 'meta'), { textContent: plural(f.notes.length, 'drawing') }),
   );
-  fold.onclick = () => {
-    f.open = !f.open;
-    render();
-    save();
-  };
   grip.title = 'Drag to move';
   grip.onpointerdown = e => startDrag(e, li, 'folder', fid);
-  head.append(
-    grip,
-    fold,
-    action('ren', 'Rename folder', `Rename folder ${f.name}`, ICON.ren, () => renameFolder(fid)),
-    action('del', 'Delete folder', `Delete folder ${f.name}`, ICON.del, () => removeFolder(fid)),
+  li.append(a, grip);
+  actions(
+    li,
+    f.name,
+    action('ren', 'Rename folder', 'Rename folder ' + f.name, ICON.ren, () => renameFolder(fid)),
+    action('del', 'Delete folder', 'Delete folder ' + f.name, ICON.del, () => removeFolder(fid)),
   );
-  li.append(head);
-  if (f.open) {
-    const sub = el('ul', 'sub');
-    sub.dataset.folder = fid;
-    if (f.notes.length) sub.append(...f.notes.map(id => noteRow(notes.get(id)!, fid)));
-    else sub.append(Object.assign(el('li', 'hint'), { textContent: 'Empty. Drop notes on the folder name.' }));
-    li.append(sub);
-  }
   return li;
 }
 
+export function rememberFolder(path: string, folder = currentFolder()) {
+  try {
+    sessionStorage.setItem('library-return', path + '#' + folder);
+  } catch {}
+}
+
+export function currentFolder() {
+  const id = location.hash.slice(1);
+  return Object.hasOwn(layout.folders, id) ? id : '';
+}
+addEventListener('hashchange', () => {
+  search.value = '';
+  render();
+});
+
 function render() {
-  const list = $('list');
-  list.replaceChildren(
-    ...layout.order.map(e => (e.startsWith('f:') ? folderItem(e.slice(2)) : noteRow(notes.get(e)!, null))),
-    Object.assign(el('div'), { id: 'mark' }),
-  );
-  list.hidden = !layout.order.length;
-  $('empty').hidden = !!notes.size;
+  const list = $('list'),
+    term = query(),
+    id = currentFolder(),
+    folder = layout.folders[id];
+  $('back').hidden = !folder;
+  $('heading').textContent = folder?.name || 'My library';
+  $('newFolder').hidden = !!folder;
+  const entries = term
+    ? [...notes.values()]
+        .filter(row => row.title.toLowerCase().includes(term))
+        .map(row => {
+          const parent = Object.keys(layout.folders).find(key => layout.folders[key].notes.includes(row.id));
+          return noteRow(row, parent || null);
+        })
+    : (folder?.notes ?? layout.order)
+        .filter(e => e.startsWith('f:') || notes.has(e))
+        .map(e => (e.startsWith('f:') ? folderItem(e.slice(2)) : noteRow(notes.get(e)!, id)));
+  list.replaceChildren(...entries, Object.assign(el('div'), { id: 'mark' }));
+  list.hidden = !entries.length;
+  $('missing').hidden = !term || !!entries.length;
+  $('empty').hidden = !!entries.length || !!term;
 }
 
 $('newFolder').onclick = () => {
   const name = prompt('Folder name', 'New folder');
   if (name === null || !name.trim()) return;
   const fid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  search.value = '';
   layout.folders[fid] = { name: name.trim(), open: true, notes: [] };
   layout.order.unshift(folderKey(fid));
   render();
@@ -208,16 +291,17 @@ let drag: {
   li: HTMLElement;
   kind: string;
   id: string;
+  x0: number;
   y0: number;
   scroll0: number;
   rows: HTMLElement[];
   drop: Drop | null;
 } | null = null;
 function startDrag(e: PointerEvent, li: HTMLElement, kind: string, id: string) {
-  if (e.button > 0) return;
-  e.preventDefault();
+  if (e.button > 0 || drag) return;
+  if ((e.currentTarget as HTMLElement).classList.contains('grip')) e.preventDefault();
   const rows = [...$('list').querySelectorAll<HTMLElement>('.row')].filter(r => !li.contains(r));
-  drag = { li, kind, id, y0: e.clientY, scroll0: scrollY, rows, drop: null };
+  drag = { li, kind, id, x0: e.clientX, y0: e.clientY, scroll0: scrollY, rows, drop: null };
   li.classList.add('lifted');
   document.body.classList.add('dragging');
   const grip = e.currentTarget as HTMLElement;
@@ -227,44 +311,39 @@ function startDrag(e: PointerEvent, li: HTMLElement, kind: string, id: string) {
 }
 
 // Runs only during a drag.
-function findDrop(y: number): Drop | null {
+function findDrop(x: number, y: number): Drop | null {
   const { rows, kind } = drag!;
-  const r = rows.find(x => x.getBoundingClientRect().bottom > y) || rows[rows.length - 1];
+  let r: HTMLElement | undefined,
+    nearest = Infinity;
+  for (const row of rows) {
+    const b = row.getBoundingClientRect();
+    const distance = Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom));
+    if (distance < nearest) {
+      nearest = distance;
+      r = row;
+    }
+  }
   if (!r) return null;
   const box = r.getBoundingClientRect(),
-    below = y > box.top + box.height / 2;
-  if (r.classList.contains('fhead')) {
-    const fid = r.dataset.folder!,
-      f = layout.folders[fid],
-      edge = box.height * 0.3;
-    if (kind === 'folder') return { into: '', ref: folderKey(fid), after: below, line: below ? r.parentElement : r };
-    if (y < box.top + edge) return { into: '', ref: folderKey(fid), after: false, line: r };
-    const inside = f.notes.filter(n => n !== drag!.id);
-    if (y > box.bottom - edge && f.open && inside.length)
-      return {
-        into: fid,
-        ref: inside[0],
-        after: false,
-        line: drag!.rows.find(x => x.dataset.id === inside[0]),
-        indent: true,
-      };
-    if (y > box.bottom - edge && !f.open) return { into: '', ref: folderKey(fid), after: true, line: r.parentElement };
-    return { into: fid, ref: null, after: true, onto: r };
-  }
-  const parent = r.dataset.parent;
-  if (kind === 'folder' && parent) {
-    const head = r.closest('.folder');
-    return { into: '', ref: folderKey(parent), after: true, line: head };
-  }
-  return { into: parent!, ref: r.dataset.id!, after: below, line: r, indent: !!parent };
+    fraction = (x - box.left) / box.width;
+  const folder = r.dataset.folder;
+  if (folder && kind === 'note' && fraction > 0.15 && fraction < 0.85)
+    return { into: folder, ref: null, after: true, onto: r };
+  return {
+    into: r.dataset.parent || '',
+    ref: folder ? folderKey(folder) : r.dataset.id!,
+    after: fraction > 0.5,
+    line: r,
+  };
 }
 
 function moveDrag(e: PointerEvent) {
   if (!drag) return;
+  if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6 && !drag.drop) return;
   if (e.clientY < 70) scrollBy(0, -14);
   else if (e.clientY > innerHeight - 70) scrollBy(0, 14);
-  drag.li.style.transform = `translateY(${e.clientY - drag.y0 + scrollY - drag.scroll0}px)`;
-  drag.drop = findDrop(e.clientY);
+  drag.li.style.transform = `translate(${e.clientX - drag.x0}px,${e.clientY - drag.y0 + scrollY - drag.scroll0}px)`;
+  drag.drop = findDrop(e.clientX, e.clientY);
   const d = drag.drop,
     mark = $('mark'),
     list = $('list').getBoundingClientRect();
@@ -272,9 +351,14 @@ function moveDrag(e: PointerEvent) {
   mark.style.display = 'none';
   if (!d) return;
   if (d.onto) return d.onto.classList.add('into');
-  const box = d.line!.getBoundingClientRect(),
-    at = d.after ? box.bottom + 1 : box.top - 3;
-  Object.assign(mark.style, { display: 'block', top: `${at - list.top}px`, left: d.indent ? '2.1rem' : '0' });
+  const box = d.line!.getBoundingClientRect();
+  Object.assign(mark.style, {
+    display: 'block',
+    left: (d.after ? box.right + 3 : box.left - 5) - list.left + 'px',
+    top: box.top - list.top + 'px',
+    width: '2px',
+    height: box.height + 'px',
+  });
 }
 
 function endDrag(e: PointerEvent) {
@@ -290,6 +374,9 @@ function endDrag(e: PointerEvent) {
   for (const x of document.querySelectorAll('.into')) x.classList.remove('into');
   if (!drop || e.type === 'pointercancel') return;
   const key = kind === 'folder' ? folderKey(id) : id;
+  place(key, drop);
+}
+function place(key: string, drop: Drop) {
   const lists = [layout.order, ...Object.values(layout.folders).map(f => f.notes)];
   for (const l of lists) {
     const i = l.indexOf(key);
@@ -352,13 +439,14 @@ function send(file: File, onprogress: (fraction: number) => void) {
       } catch {}
       resolve(xhr.status === 201 ? { url: body.url } : { error: body.error || 'The upload failed.' });
     };
-    xhr.onerror = () => resolve({ error: 'The upload failed. Check that Tailscale is connected.' });
+    xhr.onerror = () => resolve({ error: 'The upload failed. Check your connection.' });
     xhr.send(file);
   });
 }
 
 // One at a time: the server builds notes one by one anyway, and a long batch shows steady progress.
 async function upload(files: FileList | File[]) {
+  const folder = currentFolder();
   files = [...files];
   if (!files.length) return;
   const button = $<HTMLButtonElement>('drop'),
@@ -374,10 +462,14 @@ async function upload(files: FileList | File[]) {
     last = await send(file, f => {
       label.textContent = f < 1 ? `${prefix}Uploading… ${Math.round(f * 100)}%` : `${prefix}Reading your strokes…`;
     });
+    if (last.url) await fileNewDrawing(last.url, folder);
     if (last.error) failed.push(`${file.name}: ${last.error}`);
   }
   // At least one file was sent.
-  if (files.length === 1 && last!.url) return location.assign(last!.url);
+  if (files.length === 1 && last!.url) {
+    rememberFolder(last!.url, folder);
+    return location.assign(last!.url);
+  }
   button.disabled = false;
   label.textContent = original;
   $<HTMLInputElement>('file').value = '';

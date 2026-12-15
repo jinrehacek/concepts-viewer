@@ -3,27 +3,41 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#24273a">
-<title>Notes</title>
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#f4f3ef">
+<title>My library</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/static/home.css">
 </head>
 <body>
+<header>
+  <strong>Drawings</strong>
+  <nav class="links"><a class="tool" href="/archive/">Archive</a><a class="tool" href="/palette.png" target="_blank" rel="noopener"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="7" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><path d="M10 17.5a7.5 7.5 0 1 1 7.5-7.5c0 2-2 2.5-3.5 2.5h-1.5a1.5 1.5 0 0 0-1 2.6c.6.6.2 2.4-1.5 2.4Z"/></svg>Colour palette</a></nav>
+</header>
 <main>
-  <h1>Your <span class="hl">notes</span></h1>
-  <button id="drop" type="button">
-    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3.5M6 7.2 10 3.2l4 4M3.5 13v3.3h13V13"/></svg>
-    <span id="label">Upload .concepts files</span>
-  </button>
+  <a id="back" href="#" hidden>← My library</a>
+  <section>
+    <h1 id="heading">My library</h1>
+    <label><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+      <input id="search" type="search" placeholder="Find a drawing" aria-label="Find a drawing">
+    </label>
+    <div class="tools">
+      <button id="drop" title="Upload .concepts files to this server" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 13V3.5M6 7.2 10 3.2l4 4M3.5 13v3.3h13V13"/></svg>
+        <span id="label">Upload</span>
+      </button>
+      <button id="newDrawing"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M6 10h8M10 6v8"/></svg>Blank canvas</button>
+      <button id="newFolder" class="tool" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5v9.5h15V7.5H9.5L8 5.5ZM10 9.5v4M8 11.5h4"/></svg>New folder</button>
+    </div>
+  </section>
+  <p id="missing" hidden>No drawings match. <button id="clear">Clear search</button></p>
   <!-- No accept filter: Android greys out file types it doesn't recognise, and .concepts is one of them. -->
   <input id="file" type="file" multiple hidden>
   <p id="msg" role="status"></p>
-  <div class="tools"><a class="tool" href="/archive/">Archive</a><a class="tool" href="/palette.png" target="_blank" rel="noopener"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="6" cy="7" r="2"/><circle cx="12" cy="6" r="2"/><circle cx="14" cy="12" r="2"/><path d="M10 17.5a7.5 7.5 0 1 1 7.5-7.5c0 2-2 2.5-3.5 2.5h-1.5a1.5 1.5 0 0 0-1 2.6c.6.6.2 2.4-1.5 2.4Z"/></svg>Colour palette</a><button id="newDrawing" class="tool" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7L15.5 6v11.5H5zM10.25 8.5v6M7.25 11.5h6"/></svg>New drawing</button><button id="newFolder" class="tool" type="button"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5v9.5h15V7.5H9.5L8 5.5ZM10 9.5v4M8 11.5h4"/></svg>New folder</button></div>
-  <ul id="list" hidden></ul>
-  <p id="empty" hidden>Nothing here yet. Upload files exported from Concepts. A single file opens straight away.</p>
+  <ul class="gallery" id="list" hidden></ul>
+  <p id="empty" hidden>Start a blank canvas or drop .concepts files here to upload them to this server.</p>
   <footer>
     <svg class="mark" viewBox="0 0 32 32" width="17" height="17" aria-hidden="true" focusable="false">
       <path d="M3 16Q9.5 8.5 16 8.5T29 16Q22.5 23.5 16 23.5T3 16Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>

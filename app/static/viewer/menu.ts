@@ -25,8 +25,15 @@ $('mDark').onclick = () => {
   togglePanel('menu');
 };
 // Flush an edit that is still waiting to be saved, so leaving never drops it. Offline, it is kept on the device.
+const home = $<HTMLAnchorElement>('home');
+if (!archived) {
+  try {
+    const [path, folder] = (sessionStorage.getItem('library-return') || '').split('#');
+    if (path === location.pathname && folder) home.href = '/#' + folder;
+  } catch {}
+}
 const leaveToList = async () => {
-  if (await settle()) location.assign(archived ? '/archive/' : '/');
+  if (await settle()) location.assign(home.href);
 };
 $('home').onclick = event => {
   event.preventDefault();

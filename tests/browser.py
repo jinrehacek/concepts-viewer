@@ -713,6 +713,50 @@ def shortcuts_dialog(page, note):
     page.click('#done')
 
 
+def gallery(browser, url):
+    page = browser.new_page(base_url=url, viewport=dict(width=390, height=844), has_touch=True)
+    page.set_default_timeout(8000)
+    page.goto('/')
+    page.wait_for_selector('#list a')
+    page.once('dialog', lambda dialog: dialog.accept('Lessons'))
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.tap('#newFolder')
+    page.tap('.folder a')
+    page.wait_for_selector('#back')
+    page.once('dialog', lambda dialog: dialog.accept('New board'))
+    page.tap('#newDrawing')
+    page.wait_for_selector('#c.ready')
+    page.tap('#pick')
+    page.tap('[data-tool=pen]')
+    pen(page, [(80, 320, 0.5), (240, 460, 0.5)])
+    page.wait_for_function('() => __viewer.state().ink === 1')
+    page.tap('#undo')
+    assert page.evaluate('__viewer.state().ink') == 0
+    page.tap('#redo')
+    page.tap('#done')
+    page.tap('#home')
+    page.wait_for_selector('#back')
+    assert page.inner_text('h1') == 'Lessons'
+    page.wait_for_function("() => document.querySelector('.paper img')?.naturalWidth > 0")
+    page.tap('#back')
+    page.wait_for_selector('.folder a')
+    page.fill('#search', 'new BOARD')
+    assert page.inner_text('.note small') == 'Lessons'
+    page.tap('.note a')
+    page.wait_for_selector('#c.ready')
+    assert page.evaluate('__viewer.state().ink') == 1
+    page.tap('#home')
+    page.wait_for_selector('.folder a')
+    page.tap('.folder a')
+    page.tap('.note .more')
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        page.select_option('select[aria-label="Move to folder"]', label='My library')
+    page.tap('#back')
+    page.wait_for_selector('.folder a')
+    assert page.get_by_text('New board', exact=True).is_visible()
+    page.close()
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -833,6 +877,7 @@ def exercise(browser, url):
     replay_cut(page, upload(11), api)
     erase_frames(page, upload(12), api)
     remote_edits(browser, url, upload(13), api)
+    gallery(browser, url)
     assert not errors, errors
     print(
         'Browser passed: two editors, remote edits in place, following, replacement, archive, '

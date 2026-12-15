@@ -16,6 +16,7 @@ import canvases
 import concepts
 import exporter
 import live
+import preview
 from edits import Conflict, clean_edits, read_edits, save_edits
 from storage import (
     ARCHIVE,
@@ -179,6 +180,12 @@ class Handler(BaseHTTPRequestHandler):
                 ],
             )
             return
+        if rest == '/preview.png' and not archived:
+            try:
+                body = preview.cover(base)
+            except (OSError, ValueError, OverflowError):
+                return self.json(404, dict(error='Preview unavailable.'))
+            return self.reply(200, body, 'image/png', [('Cache-Control', 'no-cache')])
         if rest == '/notes.bin':
             return self.file(f'{base}/notes.bin', 'application/octet-stream')
         img = re.fullmatch(r'/images/([0-9a-f-]{36}\.(?:png|jpg|jpeg|webp|gif))', rest)
