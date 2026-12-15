@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 from django.http import HttpResponse
 
+import canvases
 import concepts
 import exporter
 import live
@@ -29,6 +30,7 @@ MAX_UPLOAD = int(os.environ.get('MAX_UPLOAD_BYTES', 2 * 2**30))
 MAX_EDITS = 64 * 2**20
 MAX_LIBRARY = 4 * 2**20
 MAX_NAME = 4096
+MAX_PDF = 256 * 2**20
 
 
 def noindex(get_response):
@@ -179,6 +181,60 @@ def icon(request, name):
     if name == 'palette.png' and not PALETTE:
         return not_found()
     return stored(request, f'{STATIC}/{name}')
+
+
+@allow('GET')
+def pwa(request, name):
+    if name == 'sw.js':
+        return stored(request, f'{STATIC}/sw.js', 'text/javascript')
+    return stored(request, f'{STATIC}/manifest.webmanifest', 'application/manifest+json')
+
+
+@allow('POST')
+def blank(request):
+    if not guarded(request):
+        return forbidden()
+    size = content_length(request)
+    if size is None:
+        return answer(411, dict(error='Size is missing.'))
+    if size > MAX_NAME:
+        return answer(413, dict(error='That name is too long.'))
+    try:
+        title = json.loads(request.body)['title']
+    except (ValueError, TypeError, KeyError):
+        return answer(400, dict(error='That name couldn’t be read.'))
+    try:
+        return answer(201, canvases.create_blank(title))
+    except canvases.CanvasError as e:
+        return answer(400, dict(error=str(e)))
+
+
+@allow('POST')
+def pdf(request, ident):
+    if not guarded(request):
+        return forbidden()
+    if not os.path.isdir(f'{storage.NOTES}/{ident}'):
+        return answer(404, dict(error='This note doesn’t exist.'))
+    size = content_length(request)
+    if size is None:
+        return answer(411, dict(error='Size is missing.'))
+    if size > MAX_PDF:
+        return answer(413, dict(error=f'That PDF is over the {MAX_PDF // 2**20} MB limit.'))
+    arg = request.GET
+    with tempfile.NamedTemporaryFile(dir=storage.TMP, suffix='.pdf') as f:
+        shutil.copyfileobj(request, f, 1 << 20)
+        if f.tell() != size:
+            return answer(400, dict(error='The upload was cut off. Try again.'))
+        f.flush()
+        try:
+            if arg.get('inspect') == '1':
+                return answer(200, canvases.inspect_pdf(f.name))
+            placed = canvases.place_pdf(
+                ident, f.name, arg.get('pages', ''), arg.get('x'), arg.get('y'), arg.get('gap'), arg.get('dir')
+            )
+        except canvases.CanvasError as e:
+            return answer(422, dict(error=str(e)))
+    return answer(200, placed)
 
 
 @allow('GET')

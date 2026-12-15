@@ -1,7 +1,7 @@
 import { muted } from './layers.js';
 import { $, archived, manifest, ptrs, toast, view } from './boot.js';
 import { W, H, draw } from './camera.js';
-import { saves, onMerge, reloadMerged } from './persistence.js';
+import { saves, onMerge, reloadMerged, adoptRemote } from './persistence.js';
 import { reconcile } from './remote.js';
 import { seen, gone, viewMessage, resetPresence, onPresence, renewViewer } from './presence.js';
 import type { InkStyle } from './pointers.js';
@@ -104,7 +104,7 @@ function apply(state: Edits & { rev: number; ink: NonNullable<Edits['ink']> }) {
     console.error(error);
   }
   if (!done) return reloadMerged();
-  saves.adopt(state.rev);
+  adoptRemote(state);
   const saved = new Set(state.ink.map(i => i.id));
   for (const [id, item] of previews) if (saved.has(item.key)) remove(id);
   draw();
@@ -150,7 +150,11 @@ function connect() {
   url.searchParams.set('drawing', drawing);
   const ws = new WebSocket(url);
   socket = ws;
-  ws.onopen = () => announce(true);
+  ws.onopen = () => {
+    announce(true);
+    // The server is reachable again: send what waited.
+    saves.flush();
+  };
   ws.onmessage = event => {
     retry = 500;
     const data = JSON.parse(event.data);
@@ -200,5 +204,14 @@ export function startLive() {
   });
   addEventListener('pageshow', event => {
     if (event.persisted) connect();
+  });
+  // A socket still connecting or closing from the offline stretch would wait out the long backoff. Replace it.
+  addEventListener('online', () => {
+    retry = 500;
+    if (!socket || socket.readyState === WebSocket.OPEN) return;
+    clearTimeout(reconnect);
+    const stale = socket;
+    connect();
+    stale.close();
   });
 }

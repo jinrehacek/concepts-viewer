@@ -7,6 +7,8 @@ import tempfile
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+from editing_gestures import editing_gestures
+
 
 def pen(page, points):
     """Draw with a pressure-sensitive pen. Playwright's mouse has no pressure, so this goes through CDP."""
@@ -110,8 +112,12 @@ def tablet_input(page, note, api, mode):
         if (!ctx.getImageData(360, y, 1, 1).data[3]) throw Error('missing stroke during burst');
       }
     }""")
-    with page.expect_response(lambda r: r.request.method == 'PUT'):
-        page.keyboard.press('Control+z')
+    # The burst may go out in a save of its own before the undo, so wait for the undo's.
+    page.keyboard.press('Control+z')
+    for _ in range(50):
+        if len(api.get(note + 'edits.json').json()['ink']) == 3:
+            break
+        page.wait_for_timeout(100)
     assert len(api.get(note + 'edits.json').json()['ink']) == 3
     # Holding the side button mid-stroke erases, and letting go writes again.
     with page.expect_response(lambda r: r.request.method == 'PUT'):
@@ -818,6 +824,7 @@ def exercise(browser, url):
     shortcuts_dialog(page, note)
     stroke_handoff(page, upload(10), api)
     writing_tools(page, upload(10), api)
+    editing_gestures(page, upload(14), api)
     narrow_strip(browser, url, upload(10))
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
     assert response.status == 201

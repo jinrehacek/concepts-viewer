@@ -105,7 +105,10 @@ class Http(unittest.TestCase):
         self.assertEqual(self.save(ident, ink, 0, 'old')[0], 409)
         self.assertEqual(json.loads(self.request('GET', f'/n/{ident}/edits.json')[1])['rev'], 1)
 
-        response, body = self.request('PATCH', f'/api/notes/{ident}', json.dumps({'title': ' New  name '}), WRITE)
+        rename = json.dumps({'title': ' New  name '})
+        response, body = self.request(
+            'PATCH', f'/api/notes/{ident}', rename, {**WRITE, 'Content-Length': f'{len(rename):06d}'}
+        )
         self.assertEqual(json.loads(body), dict(ok=True, title='New name'))
         layout = {'order': ['f:a', ident], 'folders': {'a': {'name': 'A', 'notes': []}}}
         self.assertEqual(self.request('PUT', '/api/library', json.dumps(layout), WRITE)[0].status, 200)

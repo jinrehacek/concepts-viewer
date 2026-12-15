@@ -13,6 +13,7 @@ WebSocket at `/n/<id>/live`. There is no database. Notes are folders on disk.
 | `app/urls.py`, `app/views.py` | Every HTTP address and its view |
 | `app/live.py` | Live rooms: ink previews, shared views and saved revisions |
 | `app/storage.py` | Notes on disk: install, replace, archive, recover, upgrade |
+| `app/canvases.py` | Blank drawings, PDF previews and page placement |
 | `app/edits.py` | Revision-aware saves and the three-way merge of crossing saves |
 | `app/concepts.py`, `app/exporter.py` | The `.concepts` decoder and the converter to `notes.json` and `notes.bin` |
 
@@ -42,8 +43,8 @@ or a database. Nothing needs that yet.
 ## Request bodies
 
 Django reads a whole request body before the view runs. `asgi.py` checks `Content-Length` against the route's limit
-first: 2 GiB for uploads, 64 MiB for edits, 4 MiB for the library layout and 4 KiB for a rename. If the body is too
-large or its length is missing, the server never reads it. The view answers 411 or 413 from the headers, and the
+first. The defaults are 2 GiB for Concepts uploads, 256 MiB for PDFs, 64 MiB for edits, 4 MiB for the library
+layout and 4 KiB for creating or renaming a drawing. If the body is too large or its length is missing, the server never reads it. The view answers 411 or 413 from the headers, and the
 connection closes. `server.py` points Python's temporary folder at `DATA_DIR/tmp`, so Django spools large uploads
 to disk instead of to the container's `/tmp`, which is memory.
 

@@ -9,7 +9,7 @@
     "bundle": "esbuild app/static/*.tsx --bundle --jsx=automatic --minify --outbase=app/static --outdir=app/static --format=esm --target=es2022 --log-level=warning",
     "css": "tailwindcss -i app/static/ui/tailwind.css -o app/static/viewer-ui.css --minify",
     "watch": "npm run modules -- --watch=forever & npm run bundle -- --watch=forever & npm run css -- --watch=always & wait",
-    "types": "tsc --noEmit -p tsconfig.json",
+    "types": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.sw.json",
     "lint": "biome ci .",
     "check": "npm run lint && npm run types"
   },

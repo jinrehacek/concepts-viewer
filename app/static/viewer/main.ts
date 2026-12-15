@@ -12,6 +12,8 @@ import { cursor } from './replay.js';
 import { startLive, positionInk, announce } from './live.js';
 import { checkFollow } from './presence.js';
 import { setEditing, setTool } from './editing.js';
+import './paper-menu.js';
+import './stuck.js';
 
 onDraw(() => {
   checkFollow();

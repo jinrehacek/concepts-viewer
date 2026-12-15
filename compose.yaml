@@ -12,6 +12,9 @@ services:
       # The defaults suit the maintainer's instance. Elsewhere, put HOME_LINK= and SHOW_PALETTE=0 in .env.
       HOME_LINK: ${HOME_LINK-https://server.mole-tint.ts.net/}
       SHOW_PALETTE: "${SHOW_PALETTE:-1}"
+      MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-2147483648}"
+      ALLOWED_HOSTS: "${ALLOWED_HOSTS:-*}"
+      SECRET_KEY: "${SECRET_KEY:-}"
     volumes:
       - ${VIEWER_DATA:-./data}:/data
     read_only: true

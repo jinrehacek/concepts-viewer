@@ -18,6 +18,8 @@ from storage import ID  # noqa: E402
 # The largest body each write accepts. The views check the same limits and give the reason.
 LIMITS = [
     ('POST', re.compile(r'/api/notes'), views.MAX_UPLOAD),
+    ('POST', re.compile(r'/api/notes/blank'), views.MAX_NAME),
+    ('POST', re.compile(rf'/api/notes/{ID}/pdf'), views.MAX_PDF),
     ('PUT', re.compile(rf'/api/notes/{ID}/edits'), views.MAX_EDITS),
     ('PUT', re.compile(r'/api/library'), views.MAX_LIBRARY),
     ('PATCH', re.compile(rf'/api/notes/{ID}'), views.MAX_NAME),
@@ -38,8 +40,9 @@ def limit_bodies(app):
             headers = dict(scope['headers'])
             limit = body_limit(scope['method'], scope['path']) if headers.get(b'x-concepts-action') == b'1' else 0
             length = headers.get(b'content-length', b'' if b'transfer-encoding' in headers else b'0')
-            # The length check comes first: int() refuses strings past 4300 digits.
-            if not length.isdigit() or len(length) > len(str(limit)) or int(length) > limit:
+            # Ignore leading zeros but bound the conversion even for thousands of digits.
+            digits = length.lstrip(b'0') or b'0'
+            if not length.isdigit() or len(digits) > len(str(limit)) or int(digits) > limit:
                 receive, send = unread(receive), closing(send)
         await app(scope, receive, send)
 

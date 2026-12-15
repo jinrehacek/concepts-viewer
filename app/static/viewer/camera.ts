@@ -17,6 +17,7 @@ import {
   blitProg,
   glassTex,
 } from './renderer.js';
+import { drawPaper } from './paper.js';
 
 // ---- View state
 let W = 1,
@@ -68,6 +69,11 @@ const measureAll = () => {
     x1 = Math.max(x1, im.x1);
     y1 = Math.max(y1, im.y1);
   });
+  // A drawing started here keeps its sheet in view, so a first few words don't set how far out the view can zoom.
+  if (manifest.blank) {
+    const [a, b, c, d] = manifest.bounds;
+    [x0, y0, x1, y1] = [Math.min(x0, a), Math.min(y0, b), Math.max(x1, c), Math.max(y1, d)];
+  }
   if (x0 < x1) bounds = [x0, y0, x1, y1];
 };
 measureAll();
@@ -105,6 +111,7 @@ function draw() {
   gl.viewport(0, 0, V[0], V[1]);
   gl.clearColor(paper[0], paper[1], paper[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT);
+  drawPaper(dz, V[0], V[1], dpr);
   const hw = W / 2 / view.z,
     hh = H / 2 / view.z,
     l = view.cx - hw,

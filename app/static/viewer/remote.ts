@@ -36,6 +36,7 @@ import { appendStroke, redrawStrokes, setHidden, setSelection, renderLayers } fr
 import { rememberInk, snapshot } from './persistence.js';
 import { renderFocus } from './panels.js';
 import type { Edits, InkRecord, Matrix } from './types.js';
+import { adoptPaper } from './paper.js';
 
 // ---- Bring this tab to another editor's saved state in place. Stroke indices never change, so local undo still
 // finds its strokes. Returns false when the state can't be reproduced here; the caller then reloads.
@@ -92,6 +93,8 @@ export function reconcile(state: Edits) {
   );
   renderLayers();
   if (!$('focus').hidden) renderFocus();
+  // The server keeps the paper when a save leaves it out, so a state without one changes nothing here.
+  if (state.paper) adoptPaper(state.paper);
   return matches(snapshot(), state);
 }
 
@@ -243,6 +246,8 @@ function matches(local: ReturnType<typeof snapshot>, state: Edits) {
     !sameSet(local.hidden, state.hidden) ||
     !sameSet(local.hiddenImages, state.hiddenImages)
   )
+    return false;
+  if (state.paper && (local.paper?.kind !== state.paper.kind || local.paper.spacing !== state.paper.spacing))
     return false;
   if (state.layers) {
     // Loading names a layer that only ink refers to, as layers.js does.

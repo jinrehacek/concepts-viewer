@@ -34,6 +34,7 @@ def library(root=None):
             # The stored file keeps the upload time; notes.json changes on rename.
             src = f'{root}/{ident}/source.concepts'
             uploaded = os.path.getmtime(src if os.path.exists(src) else f'{root}/{ident}/notes.json')
+            uploaded = m.get('created', uploaded)  # a drawing started in the viewer
             if root == ARCHIVE:
                 uploaded = os.stat(f'{root}/{ident}').st_ctime
             rows.append(dict(id=ident, title=m['title'], stats=m['stats'], uploaded=uploaded))
@@ -58,15 +59,16 @@ def sync_dir(path):
         os.close(fd)
 
 
+def sync_file(path):
+    with open(path, 'rb') as f:
+        os.fsync(f.fileno())
+
+
 def sync_tree(root):
     """Put every file and folder under root on disk, so a renamed folder never arrives with empty files."""
     for folder, _, files in os.walk(root):
         for name in files:
-            fd = os.open(f'{folder}/{name}', os.O_RDONLY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            sync_file(f'{folder}/{name}')
         sync_dir(folder)
 
 
@@ -89,10 +91,11 @@ def write_json(path, obj):
 
 
 def install(ident, built):
+    # The upload is still private. Flush its source and images before blocking other notes' saves.
+    sync_tree(built)
     with edits_lock:
         target = f'{NOTES}/{ident}'
         if not os.path.isdir(target):
-            sync_tree(built)
             os.rename(built, target)
             sync_dir(NOTES)
             return
@@ -110,19 +113,20 @@ def install(ident, built):
                 path = f'{target}/{name}'
                 if os.path.isdir(path):
                     shutil.copytree(path, f'{built}/{name}')
+                    sync_tree(f'{built}/{name}')
                 elif os.path.isfile(path):
                     shutil.copy(path, f'{built}/{name}')
+                    sync_file(f'{built}/{name}')
         # The note's profile (heading colours, hand-tuned sections) is kept across uploads.
         if os.path.exists(f'{target}/profile.json'):
             shutil.copy(f'{target}/profile.json', f'{built}/profile.json')
+            sync_file(f'{built}/profile.json')
         # A name given in the viewer outlives re-uploads of the file.
         if old_meta.get('renamed'):
             meta.update(title=old_meta['title'], renamed=True)
         # A -> B -> A still starts a fresh edit history.
         meta['generation'] = old_meta.get('generation', old_meta.get('fingerprint')) if same else str(uuid.uuid4())
         write_json(f'{built}/notes.json', meta)
-        # The copied edits must be on disk before the old folder, their only other copy, can go.
-        sync_tree(built)
 
         # Keep the previous directory outside request cleanup until the swap commits.
         key = 'same' if same else str(uuid.uuid4())
@@ -177,6 +181,8 @@ def stored_source(ident):
     """The file name a note was uploaded from. Notes from before this was recorded fall back to an unrenamed title."""
     with open(f'{NOTES}/{ident}/notes.json') as f:
         m = json.load(f)
+    if m.get('blank'):
+        return None  # a drawing started in the viewer never matches an upload
     return m.get('source') or (None if m.get('renamed') else m['title'])
 
 

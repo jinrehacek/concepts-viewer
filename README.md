@@ -74,8 +74,9 @@ Before pushing, run what CI runs:
     uv run ruff format --check . && uv run ruff check .
     npm run check                          # Biome, then tsc
     PYTHONPATH=app uv run python -m unittest discover -s tests
-    node --test tests/queue.mjs tests/ink.mjs
+    node --test tests/queue.mjs tests/ink.mjs tests/outbox.mjs
     npm run build && PYTHONPATH=app uv run python tests/browser.py
+    PYTHONPATH=app uv run python tests/offline.py
 
 Biome doesn't sort imports. Module order matters here, because the viewer's modules set up the page as they load.
 
