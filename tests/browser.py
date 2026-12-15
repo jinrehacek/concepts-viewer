@@ -688,7 +688,7 @@ def shortcuts_dialog(page, note):
     assert page.is_hidden('#edit')
     page.keyboard.press('Escape')
     dialog.wait_for(state='detached')
-    assert page.url.endswith(note) and page.is_visible('#view')
+    assert page.evaluate('location.pathname') == note and page.is_visible('#view')
     page.click('#bMore')
     page.click('#mKeys')
     dialog.wait_for()
