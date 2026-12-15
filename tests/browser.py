@@ -8,6 +8,8 @@ import threading
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
+from editing_gestures import editing_gestures
+
 
 def pen(page, points):
     """Draw with a pressure-sensitive pen. Playwright's mouse has no pressure, so this goes through CDP."""
@@ -819,6 +821,7 @@ def exercise(browser, url):
     shortcuts_dialog(page, note)
     stroke_handoff(page, upload(10), api)
     writing_tools(page, upload(10), api)
+    editing_gestures(page, upload(14), api)
     narrow_strip(browser, url, upload(10))
     response = api.post('/api/notes', headers=headers, data=drawing(layered=True))
     assert response.status == 201
