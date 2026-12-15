@@ -116,23 +116,26 @@ let stalled = false;
 async function networkFirst(event: FetchEvent) {
   const cache = await caches.open(CACHE),
     started = Date.now();
+  let timer = 0;
   const network = fetch(event.request).then(async response => {
+    clearTimeout(timer);
     stalled = false;
     await store(cache, event.request, response.clone(), started).catch(() => {});
     return response;
   });
   event.waitUntil(network.catch(() => {}));
   const patience = stalled || !self.navigator.onLine ? 0 : PATIENCE;
-  const slow = new Promise<Response>(resolve =>
-    setTimeout(async () => {
+  const slow = new Promise<Response>(resolve => {
+    timer = setTimeout(async () => {
       const hit = await copy(cache, event.request);
       if (hit && patience) stalled = true;
       resolve(hit || network);
-    }, patience),
-  );
+    }, patience);
+  });
   try {
     return await Promise.race([network, slow]);
   } catch {
+    clearTimeout(timer);
     return (await copy(cache, event.request)) || Response.error();
   }
 }

@@ -30,9 +30,15 @@ export async function startOffline() {
   if (!('serviceWorker' in navigator) || !isSecureContext) return;
   try {
     await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    const ready = await navigator.serviceWorker.ready;
-    const urls = [location.pathname, ...performance.getEntriesByType('resource').map(entry => entry.name)];
-    ready.active?.postMessage({ warm: urls.filter(url => url.startsWith('/') || url.startsWith(location.origin)) });
+    const worker = (await navigator.serviceWorker.ready).active;
+    // Even a page the worker controls now may have loaded before it took over. It skips what it already has.
+    if (!worker) return;
+    const warm = (urls: string[]) =>
+      worker.postMessage({ warm: urls.filter(url => url.startsWith('/') || url.startsWith(location.origin)) });
+    warm([location.pathname, ...performance.getEntriesByType('resource').map(entry => entry.name)]);
+    // Requests that went out before the worker took control and are still loading, such as a large notes.bin,
+    // never pass through it. Each is handed over as it finishes.
+    new PerformanceObserver(list => warm(list.getEntries().map(entry => entry.name))).observe({ type: 'resource' });
   } catch (error) {
     console.warn('Offline use is unavailable:', error);
   }
