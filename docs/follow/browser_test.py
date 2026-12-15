@@ -112,10 +112,14 @@ def test_drag_takes_control_and_holding_blocks_return(page: Page) -> None:
     assert after['mode'] == 'free' and after['holding'], after
     assert after['camera'] != before
     assert after['inset'] is not None, 'the inset appears while looking elsewhere'
-    held = after['camera']
+    # Scrolling while the button is still down keeps the hold.
+    page.mouse.wheel(0, 30)
+    assert reader(page)['holding']
+    held = reader(page)['camera']
     step(page, 12000)
     assert reader(page)['camera'] == held, 'nothing moves while the finger is down'
     page.mouse.up()
+    assert not reader(page)['holding']
 
 
 def test_delayed_return_then_cancel(page: Page) -> None:
@@ -125,9 +129,15 @@ def test_delayed_return_then_cancel(page: Page) -> None:
     s = reader(page)
     assert s['mode'] == 'pending' and 0 < s['returnIn'] <= 4000, s
     assert 'Returning in' in page.locator('[data-follower="1"] .chip').inner_text()
+    # The countdown ticks without replacing the Return button, so focus on it survives.
+    button = page.locator('[data-follower="1"] .chip button')
+    button.focus()
+    handle = button.element_handle()
+    step(page, 500)
+    assert handle.evaluate('b => b.isConnected && document.activeElement === b')
     step(page, 3000)
     assert reader(page)['mode'] == 'pending'
-    waited = 3200
+    waited = 3700  # 200 + 500 + 3000 ms stepped since the drag
     while reader(page)['mode'] == 'pending' and waited < 6000:
         step(page, 16)
         waited += 16

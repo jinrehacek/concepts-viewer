@@ -32,7 +32,7 @@ export class Metrics {
     this.peakZoom = Math.max(this.peakZoom, (zoom * 1000) / dtMs);
   }
 
-  /** Records whether the reader could see the newest writing during one frame. */
+  /** Records whether the reader could see the newest writing during `dtMs` of lesson time. */
   watch(dtMs: number, camera: Camera, view: Size, writing: boolean, latest: Rect | null): void {
     if (!writing || !latest || dtMs <= 0) return;
     this.writingMs += dtMs;

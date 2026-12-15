@@ -45,6 +45,7 @@ export class Follower {
   goal: Camera | null = null;
   private move: { plan: Move; start: number } | null = null;
   private last: number | null = null;
+  private lastLesson: number | null = null;
 
   constructor(device: Device, camera: Camera) {
     this.device = device;
@@ -107,8 +108,11 @@ export class Follower {
   }
 
   tick(now: number, shared: Shared, settings: FollowSettings): void {
-    const dt = this.last === null ? 0 : now - this.last;
+    const dt = this.last === null ? 0 : now - this.last,
+      // Writing is measured in lesson time, so a pause or a scrub backwards adds nothing.
+      lessonDt = this.lastLesson === null ? 0 : Math.max(0, shared.t - this.lastLesson);
     this.last = now;
+    this.lastLesson = shared.t;
     const before = this.camera,
       view = this.device,
       mode = this.follow.update(now, shared, settings.policy, r => contains(viewRect(this.camera, view), r));
@@ -123,7 +127,7 @@ export class Follower {
       }
     } else if (mode === 'returning') this.follow.arrived();
     this.metrics.step(dt, before, this.camera, view, cut);
-    this.metrics.watch(dt, this.camera, view, shared.writing, shared.latest);
+    this.metrics.watch(lessonDt, this.camera, view, shared.writing, shared.latest);
   }
 
   /** Starts a move when the region leaves the screen, or when it has shrunk enough to zoom in. */

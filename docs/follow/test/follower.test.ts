@@ -104,3 +104,14 @@ test('framing writes larger than mirroring the tablet on a portrait phone', () =
     mirror = simulate(lesson, 'mirror', 'phone');
   assert.ok(frame.textPx > mirror.textPx * 1.5, `${frame.textPx} vs ${mirror.textPx}`);
 });
+
+test('a paused lesson adds no writing time to the numbers', () => {
+  const f = fresh(),
+    stroke = lesson.strokes[20],
+    paused = at(stroke.t0 + 10);
+  assert.ok(paused.writing);
+  for (let now = 0; now <= 1000; now += 16) f.tick(now, at(stroke.t0 - 1000 + now), settings);
+  const writing = f.metrics.writingMs;
+  for (let now = 1000; now <= 31_000; now += 16) f.tick(now, paused, settings);
+  assert.ok(f.metrics.writingMs - writing < 50, `${f.metrics.writingMs - writing} ms counted while paused`);
+});

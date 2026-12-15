@@ -111,7 +111,8 @@ export const attach = (el: HTMLElement, hands: Hands): void => {
       else if (e.deltaMode || (!dx && Math.abs(dy) >= 50 && Number.isInteger(dy)))
         hands.steer(zoomAt(cam, view, at, Math.exp(-dy * 0.0022), MIN, MAX));
       else hands.steer({ ...cam, cx: cam.cx + dx / cam.scale, cy: cam.cy + dy / cam.scale });
-      hands.release();
+      // A button still held on the view keeps the hold.
+      if (!pointers.size) hands.release();
     },
     { passive: false },
   );
@@ -135,7 +136,7 @@ export const attach = (el: HTMLElement, hands: Hands): void => {
     if (move) {
       e.preventDefault();
       hands.steer(move());
-      hands.release();
+      if (!pointers.size) hands.release();
     } else if (e.key === 'r' || e.key === 'Enter') {
       e.preventDefault();
       hands.home();

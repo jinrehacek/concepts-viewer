@@ -94,8 +94,8 @@ setting, with a follower that never touches its screen. These are its results.
 
 | Shared region | Screen | Moves | Cuts | Glide travel (screens) | Newest stroke on screen | Writing height |
 |---|---|--:|--:|--:|--:|--:|
-| Tablet screen | Call, 16:9 | 5 | 0 | 2.5 | 100% | 30 px |
-| Tablet screen | Phone, portrait | 4 | 0 | 2.3 | 100% | 10 px |
+| Tablet screen | Call, 16:9 | 16 | 0 | 2.1 | 100% | 30 px |
+| Tablet screen | Phone, portrait | 16 | 0 | 2.1 | 100% | 10 px |
 | Calculation | Call, 16:9 | 24 | 1 | 4.6 | 98% | 61 px |
 | Calculation | Phone, portrait | 15 | 1 | 3.9 | 98% | 19 px |
 | Current line | Call, 16:9 | 31 | 1 | 8.3 | 97% | 68 px |
@@ -103,9 +103,10 @@ setting, with a follower that never touches its screen. These are its results.
 | Pen | Call, 16:9 | 71 | 1 | 16.3 | 93% | 69 px |
 | Pen | Phone, portrait | 67 | 2 | 15.1 | 97% | 22 px |
 
-Mirroring the tablet moves least and never loses the writing, because the presenter already keeps
-it on their own screen. On a call share the writing is half the size of a framed calculation, and
-on a portrait phone it is too small to read. Framing the calculation doubles the writing size on a
+Mirroring the tablet travels least and never loses the writing, because the presenter already
+keeps it on their own screen. It still makes 16 moves: each of the presenter's four pans slides the
+region off the follower's screen several times, and the follower catches up in hops. On a call share
+the writing is half the size of a framed calculation, and on a portrait phone it is too small to read. Framing the calculation doubles the writing size on a
 call for about one move every five seconds. That is the default here.
 
 Framing the line gives a portrait phone the largest writing, but the camera moves every two or three

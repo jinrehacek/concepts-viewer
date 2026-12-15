@@ -14,6 +14,8 @@ const PEN_REGION = { w: 560, h: 320 };
 const MIN_LINE = { w: 440, h: LINE_SIZE * 2.6 };
 
 export interface Shared {
+  /** Lesson time, which stands still while playback is paused. */
+  t: number;
   region: Rect;
   frozen: boolean;
   inkCount: number;
@@ -43,6 +45,7 @@ export const regionFor = (strategy: Strategy, lesson: Lesson, state: PresenterSt
 
 /** The signal followers receive. A frozen share keeps its region while the presenter writes elsewhere. */
 export const share = (strategy: Strategy, lesson: Lesson, state: PresenterState, frozen: Rect | null): Shared => ({
+  t: state.t,
   region: frozen ?? regionFor(strategy, lesson, state),
   frozen: frozen !== null,
   inkCount: state.inkCount,

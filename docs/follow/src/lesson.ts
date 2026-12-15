@@ -92,8 +92,9 @@ export const buildLesson = (seed = 7): Lesson => {
 /** The presenter's camera at lesson time t. */
 export const presenterCamera = (lesson: Lesson, t: number): Camera => {
   const keys = lesson.presenter;
+  // Keep the previous key until the camera arrives at the next one, so the pan before it interpolates.
   let i = 0;
-  while (i + 1 < keys.length && keys[i + 1].t - PAN_MS <= t) i++;
+  while (i + 1 < keys.length && keys[i + 1].t <= t) i++;
   const from = keys[i].cam,
     next = keys[i + 1];
   if (!next || t <= next.t - PAN_MS) return from;

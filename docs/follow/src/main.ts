@@ -55,6 +55,8 @@ interface Seat {
   follower: Follower;
   screen: Screen;
   chip: HTMLElement;
+  chipText: HTMLElement;
+  chipButton: HTMLButtonElement;
   label: string;
 }
 
@@ -70,6 +72,8 @@ const seats: Seat[] = [
       follower,
       screen: new Screen($<HTMLCanvasElement>('canvas', section), start),
       chip: $('.chip', section),
+      chipText: $('.chip span', section),
+      chipButton: $<HTMLButtonElement>('.chip button', section),
       label,
     };
   for (const d of DEVICES) picker.add(new Option(d.label, d.id, false, d.id === id));
@@ -105,9 +109,7 @@ for (const seat of seats) {
     },
     home: () => f().returnNow(),
   });
-  seat.chip.addEventListener('click', e => {
-    if ((e.target as HTMLElement).closest('button')) f().returnNow();
-  });
+  seat.chipButton.addEventListener('click', () => f().returnNow());
 }
 
 // ---- Controls
@@ -243,18 +245,11 @@ const drawFollower = (seat: Seat, s: Shared) => {
 const updateChip = (seat: Seat) => {
   const f = seat.follower,
     wait = f.follow.returnIn(now(), settings.policy),
-    text = wait === null ? CHIP[f.mode] : `Returning in ${seconds(wait)} · touch to stay`,
-    key = `${f.mode}|${text}`;
-  if (seat.chip.dataset.key === key) return;
-  seat.chip.dataset.key = key;
+    text = wait === null ? CHIP[f.mode] : `Returning in ${seconds(wait)} · touch to stay`;
   seat.chip.dataset.mode = f.mode;
-  seat.chip.replaceChildren(text);
-  if (f.mode === 'free' || f.mode === 'pending') {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = 'Return';
-    seat.chip.append(' ', button);
-  }
+  // Only the text changes, so the Return button keeps focus and a press in progress keeps its target.
+  if (seat.chipText.textContent !== text) seat.chipText.textContent = text;
+  seat.chipButton.hidden = f.mode !== 'free' && f.mode !== 'pending';
 };
 
 let lastNumbers = Number.NEGATIVE_INFINITY;

@@ -55,3 +55,12 @@ test('the presenter state reports the active calculation and the pen', () => {
   const bounds = blockBounds(lesson, 'check', s.t1);
   assert.ok(bounds && bounds.x0 >= 1400);
 });
+
+test('the presenter pans smoothly between calculations instead of jumping', () => {
+  const key = lesson.presenter[1],
+    before = presenterCamera(lesson, key.t - 701),
+    halfway = presenterCamera(lesson, key.t - 350),
+    after = presenterCamera(lesson, key.t);
+  assert.deepEqual(after, key.cam);
+  assert.ok(Math.abs(halfway.cx - (before.cx + after.cx) / 2) < 1, `${before.cx} ${halfway.cx} ${after.cx}`);
+});
