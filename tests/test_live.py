@@ -117,6 +117,20 @@ class LiveTest(unittest.TestCase):
 
         asyncio.run(flood())
 
+    def test_crowded_room_welcomes_newcomers(self):
+        async def join_crowd():
+            stalled = []
+            outbox = live.Outbox(lambda: stalled.append(True))
+            room, newcomer = ('note', 'v1'), object()
+            crowd = {object(): dict(peer=str(n), view=[n, 0, 1, 1], viewer=f'v{n}') for n in range(100)}
+            with patch.dict(live.rooms, {room: {newcomer: outbox}}), patch.dict(live.views, {room: crowd}):
+                message = dict(peer='new', view=[0, 0, 1, 1], viewer='new')
+                self.assertTrue(live.remember(room, newcomer, outbox, message, None))
+            self.assertFalse(stalled)
+            self.assertEqual(len(outbox.items), 33)  # the rest arrive as those viewers move
+
+        asyncio.run(join_crowd())
+
     def test_origin_and_generation(self):
         with self.assertRaises(InvalidStatus) as rejected:
             connect(self.url + 'v1', origin='https://other.invalid')

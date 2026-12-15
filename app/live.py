@@ -130,7 +130,7 @@ def remember(room, ws, outbox, message, secret):
                 superseded.add(holder)
                 holder.drop('superseded')
             for other in seen.values():
-                outbox.put(json.dumps(other))  # past the limit, the rest arrive as those viewers move
+                outbox.put(json.dumps(other), view=True)  # past the view limit, the rest arrive as they move
         seen[ws] = message
         secrets[ws] = secret
     return True

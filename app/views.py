@@ -196,7 +196,7 @@ def notes(request):
 @allow('GET', 'PUT')
 def layout(request):
     """The notes list's folders and order."""
-    if request.method == 'GET':
+    if request.method in ('GET', 'HEAD'):
         if not os.path.exists(storage.LIBRARY):
             return answer(200, dict(order=[], folders={}))
         return stored(request, storage.LIBRARY, 'application/json')

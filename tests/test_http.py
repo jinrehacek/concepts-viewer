@@ -108,6 +108,8 @@ class Http(unittest.TestCase):
         layout = {'order': ['f:a', ident], 'folders': {'a': {'name': 'A', 'notes': []}}}
         self.assertEqual(self.request('PUT', '/api/library', json.dumps(layout), WRITE)[0].status, 200)
         stored = json.loads(self.request('GET', '/api/library')[1])
+        response, body = self.request('HEAD', '/api/library')
+        self.assertEqual((response.status, body), (200, b''))
         self.assertEqual(stored['order'], ['f:a', ident])
 
         # Replacing the drawing archives the old one with its edits.
