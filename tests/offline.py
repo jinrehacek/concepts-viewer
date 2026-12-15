@@ -127,6 +127,10 @@ class Device:
             viewport=dict(width=1100, height=760),
         )
         self.context.add_init_script(f'({OUTBOX})()')
+        # The worker's own requests too, which pages don't report.
+        self.context.on(
+            'requestfailed', lambda r: self.log.append(f'failed {r.url} {r.failure} worker={bool(r.service_worker)}')
+        )
         self.context.set_offline(offline)
         for page in self.context.pages:
             page.close()
@@ -137,7 +141,6 @@ class Device:
         page.set_default_timeout(10000)
         page.on('pageerror', lambda error: self.errors.append(str(error)))
         page.on('console', lambda m: self.log.append(m.text))
-        page.on('requestfailed', lambda r: self.log.append('failed ' + r.url))
         page.goto(path)
         page.wait_for_selector('#c.ready' if path.startswith('/n/') else 'h1')
         if offline_copy is not None:
@@ -177,17 +180,30 @@ class Device:
         assert not self.errors, self.errors
 
 
+CACHED = f"""async () => {{
+  const keys = await (await caches.open('{CACHE}')).keys();
+  return {{ controlled: !!navigator.serviceWorker.controller, urls: keys.map(r => new URL(r.url).pathname) }};
+}}"""
+
+
+def wait_js(page, script, what):
+    """Polls a script that may return a promise. wait_for_function takes a promise itself as a truthy answer."""
+    wait_until(lambda: page.evaluate(script), what, page=page)
+
+
 def controlled(page, note):
     """The worker controls the page and has kept everything the page loaded, as a reader would wait for."""
     page.wait_for_function('() => navigator.serviceWorker.controller !== null')
-    page.wait_for_function(
+    wait_js(
+        page,
         f"""async () => {{
           const cache = await caches.open('{CACHE}');
           const urls = [location.href, ...performance.getEntriesByType('resource').map(e => e.name)]
             .filter(u => u.startsWith(location.origin) && !u.includes('/live') && !u.includes('/api/notes/'));
           const hits = await Promise.all(urls.map(u => cache.match(u, {{ignoreVary: true}})));
-          return hits.every(Boolean) && (await cache.match('{note}notes.bin'));
-        }}"""
+          return hits.every(Boolean) && !!(await cache.match('{note}notes.bin'));
+        }}""",
+        'the copy of everything the page loaded',
     )
 
 
@@ -511,9 +527,11 @@ def replaced_then_offline(device, server):
     device.context.unroute('**/notes.json')
     meta = server.call('GET', note + 'notes.json')[0]
     generation = meta.get('generation', meta['fingerprint'])
-    page.wait_for_function(
+    wait_js(
+        page,
         f"""() => caches.open('{CACHE}').then(c => c.match('{note}notes.json')).then(r => r && r.json())
-          .then(m => (m?.generation || m?.fingerprint) === '{generation}')"""
+          .then(m => (m?.generation || m?.fingerprint) === '{generation}')""",
+        'the new notes.json in the copy',
     )
     device.offline(True)
     page.reload()
@@ -522,6 +540,22 @@ def replaced_then_offline(device, server):
         page.evaluate("fetch('notes.json').then(r => r.json()).then(m => m.generation || m.fingerprint)") == generation
     )
     device.offline(False)
+    page.close()
+
+
+def hanging_network(device, server):
+    """The network takes requests and never answers. A new tab still opens the note from the copy, without waiting
+    once for each round of module imports."""
+    note = server.upload('Hanging')
+    page = device.page(note)
+    controlled(page, note)
+    device.context.route('**/*', lambda route: None)  # never answered
+    started = time.monotonic()
+    second = device.page(note)
+    elapsed = time.monotonic() - started
+    assert elapsed < 9, f'opening took {elapsed:.1f} s'
+    device.context.unroute_all(behavior='ignoreErrors')
+    second.close()
     page.close()
 
 
@@ -534,8 +568,10 @@ def deleted_note(device, server):
     server.call('DELETE', f'/api/notes/{ident}')
     page.goto('/')
     page.wait_for_selector('#list a')
-    page.wait_for_function(
-        f"() => caches.open('{CACHE}').then(c => c.keys()).then(keys => !keys.some(r => r.url.includes('{ident}')))"
+    wait_js(
+        page,
+        f"() => caches.open('{CACHE}').then(c => c.keys()).then(keys => !keys.some(r => r.url.includes('{ident}')))",
+        'the deleted note’s copy to go',
     )
     page.close()
 
@@ -556,6 +592,7 @@ def main():
         storage_full,
         drained_from_list,
         replaced_then_offline,
+        hanging_network,
         deleted_note,
     ]
     only = set(sys.argv[1:])
@@ -573,6 +610,7 @@ def main():
                     for page in device.context.pages:
                         try:
                             print(page.url, page.evaluate("document.getElementById('status')?.textContent"))
+                            print('cached:', page.evaluate(CACHED))
                         except Exception as error:
                             print(page.url, error)
                     print('\n'.join(line for line in device.log if 'GL Driver' not in line)[-4000:])
