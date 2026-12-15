@@ -16,22 +16,14 @@ ROOT = HERE.parent.parent
 
 
 def build(out: Path) -> None:
+    """The README's recipe for files that open without a server."""
     for name in ('index.html', 'style.css'):
         (out / name).write_text((HERE / name).read_text())
     subprocess.run(
-        [
-            'npx',
-            '--no-install',
-            'esbuild',
-            str(HERE / 'src/main.ts'),
-            '--bundle',
-            '--format=iife',
-            '--target=es2022',
-            f'--outfile={out / "follow.js"}',
-            '--log-level=warning',
-        ],
+        ['npx', '--no-install', 'esbuild', 'docs/follow/src/main.ts', '--bundle', f'--outfile={out / "follow.js"}'],
         check=True,
         cwd=ROOT,
+        capture_output=True,
     )
 
 
@@ -56,6 +48,13 @@ def screen_point(page: Page, index: int, x: float, y: float) -> tuple[float, flo
     w = (s['view']['x1'] - s['view']['x0']) * s['camera']['scale']
     h = (s['view']['y1'] - s['view']['y0']) * s['camera']['scale']
     return box['x'] + x * box['width'] / w, box['y'] + y * box['height'] / h
+
+
+def board_point(f: dict, x: float, y: float) -> tuple[float, float]:
+    """The board point under a device pixel of a follower."""
+    cam, v = f['camera'], f['view']
+    w, h = (v['x1'] - v['x0']) * cam['scale'], (v['y1'] - v['y0']) * cam['scale']
+    return (x - w / 2) / cam['scale'] + cam['cx'], (y - h / 2) / cam['scale'] + cam['cy']
 
 
 def drag(page: Page, index: int, dx: float, dy: float, release: bool = True) -> None:
@@ -193,6 +192,60 @@ def test_keyboard(page: Page) -> None:
     assert reader(page)['mode'] == 'following'
 
 
+def test_wheel_zoom(page: Page) -> None:
+    page.evaluate('() => __follow.seek(36000)')
+    step(page, 3000)
+    before = reader(page)
+    # Whole page pixels, so the device point under the cursor is exactly the one the page sees.
+    x, y = (round(c) for c in screen_point(page, 1, 120, 500))
+    box = page.locator('[data-follower="1"] canvas').bounding_box()
+    assert box
+    w = (before['view']['x1'] - before['view']['x0']) * before['camera']['scale']
+    h = (before['view']['y1'] - before['view']['y0']) * before['camera']['scale']
+    dx, dy = (x - box['x']) * w / box['width'], (y - box['y']) * h / box['height']
+    page.mouse.move(x, y)
+    page.mouse.wheel(0, 100)
+    after = reader(page)
+    assert after['mode'] == 'free'
+    assert abs(after['camera']['scale'] / before['camera']['scale'] - math.exp(-0.22)) < 1e-9
+    b0, b1 = board_point(before, dx, dy), board_point(after, dx, dy)
+    assert math.dist(b0, b1) < 1e-6, (b0, b1)
+    # Zooming is clamped both ways.
+    for _ in range(30):
+        page.mouse.wheel(0, 100)
+    assert abs(reader(page)['camera']['scale'] - 0.08) < 1e-9
+    for _ in range(40):
+        page.mouse.wheel(0, -100)
+    assert abs(reader(page)['camera']['scale'] - 6) < 1e-9
+    # Returning from a close zoom lands on the framed region, no closer than automatic framing allows.
+    page.locator('[data-follower="1"] canvas').focus()
+    page.keyboard.press('r')
+    step(page, 50)
+    assert reader(page)['moving']
+    # A zoom mid-return stops it in the same frame.
+    page.mouse.wheel(0, 100)
+    assert not reader(page)['moving'] and reader(page)['mode'] == 'free'
+    page.keyboard.press('r')
+    step(page, 6000)
+    f = reader(page)
+    r, v = state(page)['region'], f['view']
+    assert f['mode'] == 'following' and f['camera']['scale'] <= 1.6 + 1e-9, f
+    assert v['x0'] <= r['x0'] and v['y0'] <= r['y0'] and v['x1'] >= r['x1'] and v['y1'] >= r['y1']
+
+
+def test_zoom_keys(page: Page) -> None:
+    page.locator('[data-follower="1"] canvas').focus()
+    scale = reader(page)['camera']['scale']
+    page.keyboard.press('+')
+    assert abs(reader(page)['camera']['scale'] / scale - 1.25) < 1e-9
+    page.keyboard.press('-')
+    page.keyboard.press('-')
+    assert abs(reader(page)['camera']['scale'] / scale - 0.8) < 1e-9
+    assert reader(page)['mode'] == 'free'
+    page.keyboard.press('r')
+    step(page, 6000)
+
+
 def test_freeze_holds_the_shared_view(page: Page) -> None:
     page.evaluate('() => __follow.seek(40000)')
     step(page, 3000)
@@ -256,6 +309,48 @@ def test_reduced_motion_cuts(browser, site: Path) -> None:
     page.context.close()
 
 
+def test_pinch(browser, site: Path) -> None:
+    """Two fingers on the phone reader, through Chromium's touch input."""
+    page, errors = open_page(browser, site, has_touch=True)
+    page.evaluate('() => { __follow.seek(30000); __follow.step(3000); }')
+    page.evaluate("""() => {
+      window.touches = 0;
+      document.querySelector('[data-follower="1"] canvas').addEventListener('pointerdown', e => {
+        if (e.pointerType === 'touch') window.touches++;
+      });
+    }""")
+    box = page.locator('[data-follower="1"] canvas').bounding_box()
+    assert box
+    cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    before = reader(page)
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(kind: str, spread: float) -> None:
+        points = (
+            []
+            if kind == 'touchEnd'
+            else [
+                {'x': cx - spread, 'y': cy, 'id': 1},
+                {'x': cx + spread, 'y': cy, 'id': 2},
+            ]
+        )
+        cdp.send('Input.dispatchTouchEvent', {'type': kind, 'touchPoints': points})
+
+    touch('touchStart', 20)
+    for spread in range(24, 64, 4):
+        touch('touchMove', spread)
+    mid = reader(page)
+    assert mid['holding'] and mid['mode'] == 'free', mid
+    touch('touchEnd', 0)
+    after = reader(page)
+    assert page.evaluate('window.touches') == 2
+    ratio = after['camera']['scale'] / before['camera']['scale']
+    assert 2.4 < ratio < 3.6, ratio
+    assert not after['holding']
+    assert not errors, errors
+    page.context.close()
+
+
 def test_runs_in_real_time(browser, site: Path) -> None:
     page, errors = open_page(browser, site, query='')
     page.wait_for_function('() => __follow.state().t > 500')
@@ -280,6 +375,8 @@ def main() -> None:
             test_return_speed_stays_under_cap,
             test_inset_tap_returns,
             test_keyboard,
+            test_wheel_zoom,
+            test_zoom_keys,
             test_freeze_holds_the_shared_view,
             test_aspect_ratios,
             test_strategies,
@@ -289,6 +386,8 @@ def main() -> None:
         assert not errors, errors
         test_reduced_motion_cuts(browser, site)
         print('ok test_reduced_motion_cuts')
+        test_pinch(browser, site)
+        print('ok test_pinch')
         test_runs_in_real_time(browser, site)
         print('ok test_runs_in_real_time')
         browser.close()
