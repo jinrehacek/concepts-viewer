@@ -6,3 +6,4 @@ node_modules/
 app/static/**/*.js
 # Built from app/static/ui/tailwind.css by npm run build
 app/static/viewer-ui.css
+SUBJECTIVE_MEMORY.md
