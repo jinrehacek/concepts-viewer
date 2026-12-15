@@ -75,13 +75,6 @@
   #mini canvas { display: block; }
   #mview { position: absolute; left: 0; top: 0; border: 1.5px solid var(--blue); background: #185ebd14; pointer-events: none; border-radius: 2px; }
   #menu { width: 240px; left: auto; right: max(6px, calc(50vw - 260px)); transform: none; padding: 4px; }
-  dialog { border: 0; border-radius: 16px; padding: 18px 20px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); max-width: min(520px, 100vw - 24px); }
-  dialog::backdrop { background: #0005; }
-  dialog h2 { margin: 0 0 10px; font-size: 16px; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0 0 14px; }
-  dt { font-variant-numeric: tabular-nums; color: var(--muted); }
-  dd { margin: 0; }
-  kbd { font: inherit; font-weight: 650; color: var(--ink); }
   @media (min-width: 900px) {
     .panel.side { left: 14px; right: auto; transform: none; top: 14px; bottom: 14px; width: 300px; max-height: none; }
   }

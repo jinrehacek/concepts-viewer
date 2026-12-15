@@ -2,6 +2,7 @@ import { view, $, manifest, archived, canvas, toast } from './boot.js';
 import { renderSections, renderFocus, togglePanel, sections } from './panels.js';
 import { dirty, draw, toWorld, sideOpen, clampZ, flyTo } from './camera.js';
 import { saves } from './persistence.js';
+import { openShortcuts } from '../bridge.js';
 
 // ---- Dark paper
 const setDark = (on: boolean) => {
@@ -39,7 +40,7 @@ $('mFull').onclick = () => {
 };
 $('mKeys').onclick = () => {
   togglePanel('menu');
-  $<HTMLDialogElement>('keys').showModal();
+  openShortcuts();
 };
 $('mPic').onclick = () => {
   togglePanel('menu');

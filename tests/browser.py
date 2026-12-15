@@ -670,6 +670,42 @@ def narrow_strip(browser, url, note):
     page.close()
 
 
+def shortcuts_dialog(page, note):
+    """The React shortcuts dialog opens from ? and the menu, keeps viewer keys quiet and closes on Esc in place."""
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    dialog = page.get_by_role('dialog', name='Keyboard shortcuts')
+    page.keyboard.press('?')
+    dialog.wait_for()
+    # Tailwind and the viewer's colours both reached the React markup.
+    assert page.evaluate("""() => {
+      const box = getComputedStyle(document.querySelector('[data-ui-modal]'));
+      const bar = getComputedStyle(document.querySelector('#view'));
+      return box.position === 'fixed' && box.backgroundColor === bar.backgroundColor;
+    }""")
+    page.keyboard.press('e')
+    assert page.is_hidden('#edit')
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='detached')
+    assert page.evaluate('location.pathname') == note and page.is_visible('#view')
+    page.click('#bMore')
+    page.click('#mKeys')
+    dialog.wait_for()
+    page.get_by_role('button', name='Close').click()
+    dialog.wait_for(state='detached')
+    assert page.is_hidden('#menu') and page.is_visible('#view')
+    # An open popover would sit in the top layer, over the dialog. Opening the dialog closes it.
+    page.click('#pick')
+    page.click('#layersButton')
+    page.wait_for_selector('#layers:popover-open')
+    page.keyboard.press('?')
+    dialog.wait_for()
+    assert page.evaluate("!document.querySelector(':popover-open')")
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='detached')
+    page.click('#done')
+
+
 def exercise(browser, url):
     errors = []
     context = browser.new_context(base_url=url)
@@ -779,6 +815,7 @@ def exercise(browser, url):
     tablet.close()
     raw_points = tablet_input(page, note, api, 'raw')
     assert tablet_input(page, note, api, 'debug') == raw_points
+    shortcuts_dialog(page, note)
     stroke_handoff(page, upload(10), api)
     writing_tools(page, upload(10), api)
     narrow_strip(browser, url, upload(10))
@@ -791,7 +828,7 @@ def exercise(browser, url):
     assert not errors, errors
     print(
         'Browser passed: two editors, remote edits in place, following, replacement, archive, '
-        'tablet input and eraser undo.'
+        'tablet input, eraser undo and the shortcuts dialog.'
     )
 
 
