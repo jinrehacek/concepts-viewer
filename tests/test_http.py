@@ -12,6 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+from django.test import override_settings
+from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
 import server
@@ -180,10 +182,51 @@ class Http(unittest.TestCase):
         sockets[0].send(json.dumps(dict(key='k', p=[1, 2], w=1, c=0)))
         self.assertEqual(json.loads(sockets[-1].recv(5))['key'], 'k')
 
+    def test_rooms_keep_moving_while_saves_wait(self):
+        """A socket that joins waits for the save lock in a thread. The event loop, and everyone else, doesn't."""
+        ident = self.upload()['id']
+        generation = self.request('GET', f'/n/{ident}/edits.json')[0].getheader('X-Concepts-Drawing')
+        url = f'ws://{self.host}/n/{ident}/live?drawing={generation}'
+        a, b = (self.enterContext(connect(url, origin=self.url, close_timeout=1)) for _ in range(2))
+        for ws in a, b:
+            self.assertEqual(json.loads(ws.recv(5)), {'rev': 0})
+        release = threading.Event()
+
+        def hold():
+            with storage.edits_lock:
+                release.wait(10)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        try:
+            late = self.enterContext(connect(url, origin=self.url, close_timeout=1, open_timeout=5))
+            started = time.monotonic()
+            a.send(json.dumps(dict(key='k', p=[1, 2], w=1, c=0)))
+            self.assertEqual(json.loads(b.recv(1))['key'], 'k')
+            self.assertEqual(self.request('GET', '/healthz')[0].status, 200)
+            self.assertLess(time.monotonic() - started, 0.3)
+            with self.assertRaises(TimeoutError):
+                late.recv(0.2)  # still waiting to join
+        finally:
+            release.set()
+            holder.join()
+        self.assertEqual(json.loads(late.recv(5)), {'rev': 0})
+
+    def test_allowed_hosts(self):
+        ident = self.upload()['id']
+        with override_settings(ALLOWED_HOSTS=['example.com']):
+            response, body = self.request('GET', '/api/notes', headers={'Host': 'evil.test'})
+            self.assertEqual((response.status, json.loads(body)), (400, {'error': 'Bad request.'}))
+            self.assertEqual(self.request('GET', '/api/notes', headers={'Host': 'example.com'})[0].status, 200)
+            self.assertEqual(self.request('GET', '/healthz')[0].status, 200)
+            with self.assertRaises(InvalidStatus) as refused:
+                connect(f'ws://{self.host}/n/{ident}/live', origin=self.url)
+            self.assertEqual(refused.exception.response.status_code, 400)
+
     def test_live_refusals(self):
         ident = self.upload()['id']
         missing = f'ws://{self.host}/n/{"b" * 32}/live?drawing=x'
-        with self.assertRaises(Exception) as refused:
+        with self.assertRaises(InvalidStatus) as refused:
             connect(missing, origin=self.url)
         self.assertEqual(refused.exception.response.status_code, 404)
         self.assertEqual(self.request('GET', f'/n/{ident}/live')[0].status, 426)

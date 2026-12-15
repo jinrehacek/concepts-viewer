@@ -20,6 +20,8 @@ from urllib.parse import parse_qs
 from asgiref.sync import sync_to_async
 from channels.consumer import get_handler_name
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.conf import settings
+from django.http.request import split_domain_port, validate_host
 
 import storage
 from edits import read_edits, valid_id
@@ -205,6 +207,8 @@ class Live(AsyncWebsocketConsumer):
         host = headers.get(b'host', b'').decode('latin1')
         if not host or headers.get(b'origin', b'').decode('latin1') not in (f'https://{host}', f'http://{host}'):
             return await self.refuse(403, 'Invalid origin.')
+        if not validate_host(split_domain_port(host)[0], settings.ALLOWED_HOSTS):
+            return await self.refuse(400, 'Bad request.')
         target = f'{storage.NOTES}/{self.scope["url_route"]["kwargs"]["ident"]}'
         if not os.path.isdir(target):
             return await self.refuse(404, 'This note doesn’t exist.')

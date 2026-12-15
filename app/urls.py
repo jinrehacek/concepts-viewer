@@ -19,5 +19,6 @@ urlpatterns = [
     re_path(rf'^(?P<kind>n|archive)/(?P<ident>{ID})(?P<rest>/.*)?$', views.note_file),
 ]
 
+handler400 = views.bad_request
 handler404 = views.not_found
 handler500 = views.server_error

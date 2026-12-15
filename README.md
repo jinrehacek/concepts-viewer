@@ -14,6 +14,7 @@ This project isn't affiliated with TopHatch, the maker of Concepts. The file for
 
 You need Docker with Compose.
 
+    mkdir -p data
     docker compose up -d --build
 
 The viewer listens on <http://127.0.0.1:8769/>, and notes go to `./data`. Compose reads `VIEWER_PORT` and
@@ -24,6 +25,7 @@ on a private network, or behind a reverse proxy that does the authentication. Th
 only over a Tailscale tailnet.
 
 The container runs as user 1000 with a read-only root filesystem, so the data folder must be writable by uid 1000.
+If the folder doesn't exist, Docker creates it owned by root, and the server exits with a message saying so.
 
 ### Configuration
 

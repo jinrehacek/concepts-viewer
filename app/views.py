@@ -40,6 +40,18 @@ def noindex(get_response):
     return middleware
 
 
+def known_host(get_response):
+    """Answer only to ALLOWED_HOSTS. Django checks the Host header only when something reads it.
+    The container's healthcheck asks for 127.0.0.1, so /healthz is exempt."""
+
+    def middleware(request):
+        if request.path != '/healthz':
+            request.get_host()  # raises DisallowedHost, which Django turns into a 400
+        return get_response(request)
+
+    return middleware
+
+
 def reply(status, body=b'', ctype='application/json', headers=()):
     response = HttpResponse(body, status=status, content_type=ctype)
     response['Content-Length'] = str(len(body))
@@ -54,6 +66,10 @@ def answer(status, obj, headers=()):
 
 def not_found(request=None, exception=None):
     return answer(404, dict(error='Not found.'))
+
+
+def bad_request(request=None, exception=None):
+    return answer(400, dict(error='Bad request.'))
 
 
 def server_error(request=None):

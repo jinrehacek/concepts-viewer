@@ -36,7 +36,10 @@ def config(**options):
 
 def claim(folder):
     """Hold a lock on the data folder for the life of the process, so a second server can't share it."""
-    lock = open(f'{folder}/.server.lock', 'a')  # held open until the process exits
+    try:
+        lock = open(f'{folder}/.server.lock', 'a')  # held open until the process exits
+    except PermissionError:
+        sys.exit(f'Can’t write to {folder}. Make it writable by uid {os.getuid()}.')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

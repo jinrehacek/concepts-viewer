@@ -23,6 +23,7 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
     'views.noindex',
+    'views.known_host',
 ]
 # No CsrfViewMiddleware: writes need the X-Concepts-Action header instead, which a cross-site page can't send
 # without a CORS preflight, and this server answers none. Revisit when session cookies arrive.

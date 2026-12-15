@@ -124,4 +124,4 @@ class LiveTest(unittest.TestCase):
         stale = self.join('v0')
         with self.assertRaises(ConnectionClosedError):
             stale.recv(2)
-        self.assertEqual(stale.close_code, 1008)
+        self.assertEqual((stale.close_code, stale.close_reason), (1008, 'replaced'))  # live.ts matches both
