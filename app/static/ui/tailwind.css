@@ -5,3 +5,4 @@
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 @source "../viewer-ui.tsx";
 @source "./";
+@source "../home.tsx";
