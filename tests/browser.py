@@ -3,7 +3,6 @@
 import io
 import os
 import tempfile
-import threading
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -802,12 +801,9 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     from test_viewer import drawing
 
     server.initialize()
-    server.Handler.log_message = lambda *args: None
-    with server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler) as http:
-        threading.Thread(target=http.serve_forever, daemon=True).start()
+    with server.running() as url:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM'), args=['--enable-unsafe-swiftshader'])
         try:
-            exercise(browser, f'http://127.0.0.1:{http.server_port}')
+            exercise(browser, url)
         finally:
             browser.close()
-            http.shutdown()

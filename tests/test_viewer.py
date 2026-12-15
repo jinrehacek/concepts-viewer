@@ -145,8 +145,10 @@ class Notes(unittest.TestCase):
 
     def test_crash_recovery(self):
         self.target.rename(Path(storage.PENDING) / f'{IDENT}.{uuid.uuid4()}')
+        (Path(storage.TMP) / 'tmpabc' / 'note').mkdir(parents=True)
         storage.initialize()
         self.assertTrue(self.target.exists())
+        self.assertFalse(os.listdir(storage.TMP))
 
     def test_upgrade_preserves_edits_and_never_downgrades(self):
         self.save(ink('a'), 0)

@@ -1,7 +1,6 @@
+import asyncio
 import json
-import queue
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,21 +10,19 @@ from websockets.sync.client import connect
 
 import live
 import server
+import storage
 
 
 class LiveTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.enterContext(patch.object(server, 'NOTES', tmp.name))
+        self.enterContext(patch.object(storage, 'NOTES', tmp.name))
         ident = 'a' * 32
         self.note = Path(tmp.name, ident)
         self.note.mkdir()
         (self.note / 'notes.json').write_text('{"generation":"v1"}')
-        http = self.enterContext(server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler))
-        threading.Thread(target=http.serve_forever, daemon=True).start()
-        self.addCleanup(http.shutdown)
-        self.host = f'127.0.0.1:{http.server_port}'
+        self.host = self.enterContext(server.running()).removeprefix('http://')
         self.url = f'ws://{self.host}/n/{ident}/live?drawing='
 
     def join(self, generation='v1'):
@@ -103,14 +100,22 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(json.loads(c.recv(2))['left'])
 
     def test_views_never_disconnect(self):
-        room, outbox = ('note', 'v1'), queue.Queue(maxsize=64)
-        reader = type('Socket', (), {'socket': None})()
-        with patch.dict(live.rooms, {room: {reader: outbox}}), patch.dict(live.views, {room: {reader: {}}}):
-            for n in range(200):
-                live.publish(room, dict(peer='p', view=[n, 0, 1, 1], viewer='v'))
-            live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
-        self.assertEqual(outbox.qsize(), 34)  # 33 views, then the ink
-        self.assertIn('key', json.loads(list(outbox.queue)[-1]))
+        async def flood():
+            stalled = []
+            outbox = live.Outbox(lambda: stalled.append(True))
+            room, reader = ('note', 'v1'), object()
+            with patch.dict(live.rooms, {room: {reader: outbox}}), patch.dict(live.views, {room: {reader: {}}}):
+                for n in range(200):
+                    live.publish(room, dict(peer='p', view=[n, 0, 1, 1], viewer='v'))
+                live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
+                self.assertEqual(len(outbox.items), 34)  # 33 views, then the ink
+                self.assertIn('key', json.loads(outbox.items[-1]))
+                self.assertFalse(stalled)
+                for _ in range(31):
+                    live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
+                self.assertEqual((len(outbox.items), len(stalled)), (64, 1))
+
+        asyncio.run(flood())
 
     def test_origin_and_generation(self):
         with self.assertRaises(InvalidStatus) as rejected:

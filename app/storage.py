@@ -1,5 +1,6 @@
 """On-disk notes, library layout, replacement and recovery."""
 
+import contextlib
 import json
 import os
 import re
@@ -48,12 +49,31 @@ def resources(folder):
         return {i.filename: (i.CRC, i.file_size) for i in archive.infolist() if i.filename.startswith('resources/')}
 
 
+def sync_dir(path):
+    """Make renames and new files in a folder survive a power cut."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_json(path, obj):
     # A temp file of its own, so two requests writing at once can't interleave into one file.
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
-    with os.fdopen(fd, 'w') as f:
-        json.dump(obj, f, separators=(',', ':'))
-    os.replace(tmp, path)
+    folder = os.path.dirname(path) or '.'
+    fd, tmp = tempfile.mkstemp(dir=folder, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(obj, f, separators=(',', ':'))
+            f.flush()
+            # On disk before the rename, so a crash leaves the old file or the new one, never an empty one.
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(tmp)
+        raise
+    sync_dir(folder)
 
 
 def install(ident, built):
@@ -61,6 +81,7 @@ def install(ident, built):
         target = f'{NOTES}/{ident}'
         if not os.path.isdir(target):
             os.rename(built, target)
+            sync_dir(NOTES)
             return
         with open(f'{target}/notes.json') as f:
             old_meta = json.load(f)
@@ -97,6 +118,7 @@ def install(ident, built):
         except BaseException:
             os.rename(pending, target)
             raise
+        sync_dir(NOTES)
         finish_swap(ident, key)
 
 
@@ -112,8 +134,12 @@ def finish_swap(ident, key):
 
 
 def initialize():
+    """Run once at startup, before serving: one server owns the data folder (server.py)."""
     for path in (NOTES, TMP, ARCHIVE, PENDING):
         os.makedirs(path, exist_ok=True)
+    # Work folders of uploads that died with the last process.
+    for name in os.listdir(TMP):
+        shutil.rmtree(f'{TMP}/{name}', ignore_errors=True)
     for name in os.listdir(PENDING):
         finish_swap(*name.split('.', 1))
     upgrade_notes()
