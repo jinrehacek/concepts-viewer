@@ -132,6 +132,68 @@ def blank_from_home(page, url, title):
     return page.url
 
 
+def here(page, spacing):
+    """Brightness on the vertical grid line nearest the screen centre and 10 pixels beside it, without moving."""
+    v = view(page)
+    sx = lambda x: (x - v['cx']) * v['z'] + v['W'] / 2  # noqa: E731
+    sy = lambda y: (y - v['cy']) * v['z'] + v['H'] / 2  # noqa: E731
+    x = round(sx(round(v['cx'] / spacing) * spacing))
+    y = round(v['H'] / 2)
+    if abs(sy(round(v['cy'] / spacing) * spacing) - y) < 6:
+        y += 12  # clear of the horizontal line
+    img = shot(page)
+    return dict(line=darkest(img, x, y), beside=darkest(img, x + 10, y, 0), step=spacing * v['z'])
+
+
+def zoom_with_keys(page, key):
+    """Press a zoom key until the zoom stops changing, as a reader would, so the view's limits apply."""
+    last = None
+    while page.locator('#pct').text_content() != last:
+        last = page.locator('#pct').text_content()
+        page.locator('#c').press(key)
+        page.wait_for_timeout(450)
+    return view(page)['z']
+
+
+def zoom_extremes(page):
+    """At the furthest and nearest zoom a reader can reach, with the smallest and largest spacing."""
+    page.evaluate('window.__viewer.jump(105, 148, 2)')
+    choose_paper(page, 'Squared', 30)
+    far = zoom_with_keys(page, '-')
+    wide = here(page, 30)
+    assert wide['step'] > 12 and wide['beside'] - wide['line'] > 20, (far, wide)
+    choose_paper(page, 'Squared', 2)
+    dense = here(page, 2)
+    assert dense['step'] < 5 and abs(dense['beside'] - dense['line']) < 8, (far, dense)
+    near = zoom_with_keys(page, '+')
+    assert near == 40, near
+    fine = here(page, 2)
+    assert fine['beside'] - fine['line'] > 30, fine
+    # Far from the origin the lines still land where canvas maths puts them, one pixel wide and not shaking.
+    choose_paper(page, 'Squared', 30)
+    page.evaluate('window.__viewer.jump(123456.7, -98765.4, 40)')
+    page.wait_for_timeout(50)
+    remote = here(page, 30)
+    assert remote['beside'] - remote['line'] > 30, remote
+
+
+def empty_panels(page):
+    """Sections, colours, the time machine, the minimap and the shortcuts on a drawing with no strokes."""
+    for button in ('#bSections', '#bFocus', '#bTime'):
+        page.click(button)
+        page.click(button)
+    page.click('#bTime')
+    page.locator('#c').press('k')
+    page.wait_for_timeout(200)
+    page.locator('#c').press('k')
+    page.click('#bTime')
+    for key in ('n', 'n', '?'):
+        page.locator('#c').press(key)
+    page.get_by_role('dialog', name='Keyboard shortcuts').wait_for()
+    page.keyboard.press('Escape')
+    page.get_by_role('dialog', name='Keyboard shortcuts').wait_for(state='detached')
+
+
 def paper_patterns(page, api, note):
     """Square, ruled and dotted paper follow the canvas through zoom, fade when dense, and survive a reload."""
     assert page.evaluate('window.__viewer.instanceCount()') == 0
@@ -142,16 +204,8 @@ def paper_patterns(page, api, note):
     for z in (4, 1.5):
         seen = lines_at(page, 10, z)
         assert seen['between'] - seen['vertical'] > 30 and seen['between'] - seen['horizontal'] > 30, (z, seen)
-    # Zoomed far out, lines 10 mm apart would sit under 5 pixels apart: the pattern fades rather than shimmers.
-    page.evaluate('window.__viewer.jump(0, 0, 0.3)')
-    page.wait_for_timeout(50)
-    img = shot(page)
-    v = view(page)
-    row = [sum(img.getpixel((x, round(v['H'] / 2) + 7))) for x in range(round(v['W'] / 2) - 40, round(v['W'] / 2) + 40)]
-    assert max(row) - min(row) < 8, row
-    # The deepest zoom keeps lines one pixel wide, 400 pixels apart.
-    deep = lines_at(page, 10, 40)
-    assert deep['between'] - deep['vertical'] > 30, deep
+    zoom_extremes(page)
+    choose_paper(page, 'Squared', 10)
     page.reload()
     opened(page)
     after = lines_at(page, 10, 4)
@@ -316,6 +370,7 @@ def exercise(browser, url, tmp):
     page.set_default_timeout(10000)
     note = blank_from_home(page, url, 'Seminar notes')
     assert api.get(note + 'edits.json').json() == {}
+    empty_panels(page)
     paper_patterns(page, api, note)
     handwriting_keeps_paper(page, api, note)
     other_tab_follows(browser, url, note, api)
@@ -326,6 +381,7 @@ def exercise(browser, url, tmp):
     page.reload()
     opened(page)
     page_colours(page, first['quad'], 0)
+    empty_panels(page)
     # Turned a quarter clockwise, page 3's marker sits at the top right of the sideways page.
     x0, y0 = second['quad'][0]
     x1, y1 = second['quad'][2]
@@ -339,6 +395,18 @@ def exercise(browser, url, tmp):
     # Handwriting from before the pages is still there, and the paper still shows around them.
     assert page.evaluate('window.__viewer.state().ink') == 1
     assert page.evaluate('window.__viewer.edits().paper.kind') == 'square'
+    # Pages with no handwriting at all.
+    made = api.post('/api/notes/blank', headers={'X-Concepts-Action': '1'}, data={'title': 'Only pages'}).json()
+    placed = api.post(
+        f'/api/notes/{made["id"]}/pdf?pages=0,1&gap=50&x=0&y=0',
+        headers={'X-Concepts-Action': '1'},
+        data=pdf.read_bytes(),
+    )
+    assert placed.ok, placed.text()
+    page.goto(made['url'])
+    opened(page)
+    assert page.evaluate('window.__viewer.instanceCount()') == 0 and page.evaluate('window.__viewer.loaded') == 2
+    empty_panels(page)
     narrow(browser, url, note)
     imported(page, api, url, tmp)
     assert not errors, errors

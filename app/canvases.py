@@ -37,6 +37,9 @@ THUMB_PX = 160
 MAX_THUMBS = 300
 MAX_GAP = 5000.0
 MAX_COORD = 1e7
+# Pages outside these sizes, in points, or longer than MAX_ASPECT times their width, can't be drawn sensibly.
+PAGE_POINTS = (1.0, 14400.0)
+MAX_ASPECT = 50
 
 
 class CanvasError(Exception):
@@ -90,9 +93,12 @@ def open_pdf(path):
         raise CanvasError('This PDF can’t be opened. It may be damaged or protected by a password.') from None
 
 
-def page_size(pg):
+def page_size(pg, index):
     """Width and height in canvas units, with the page's own rotation applied."""
     w, h = pg.get_size()
+    low, high = PAGE_POINTS
+    if not (low <= min(w, h) and max(w, h) <= high and max(w, h) <= MAX_ASPECT * min(w, h)):
+        raise CanvasError(f'Page {index + 1} of this PDF has a size that can’t be shown.')
     return w * MM_PER_POINT, h * MM_PER_POINT
 
 
@@ -103,7 +109,7 @@ def inspect_pdf(path):
         pages = []
         for i in range(len(doc)):
             pg = doc[i]
-            w, h = page_size(pg)
+            w, h = page_size(pg, i)
             row = dict(w=round(w, 2), h=round(h, 2))
             if i < MAX_THUMBS:
                 try:
@@ -192,6 +198,11 @@ def render(pg, longest, out):
     return name
 
 
+def check_room(meta, chosen):
+    if sum(im.get('layer') == PDF_LAYER['id'] for im in meta['images']) + len(chosen) > MAX_PAGES:
+        raise CanvasError(f'A drawing holds at most {MAX_PAGES} PDF pages.')
+
+
 def read_meta(note):
     try:
         with open(f'{note}/notes.json') as f:
@@ -217,9 +228,8 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
     try:
         chosen = parse_pages(pages, len(doc))
         meta = read_meta(note)
-        if sum(im.get('layer') == PDF_LAYER['id'] for im in meta['images']) + len(chosen) > MAX_PAGES:
-            raise CanvasError(f'A drawing holds at most {MAX_PAGES} PDF pages.')
-        sizes = [page_size(doc[p]) for p in chosen]
+        check_room(meta, chosen)
+        sizes = [page_size(doc[p], p) for p in chosen]
         longest = pixel_sizes(sizes, placed_pixels(note, meta['images']))
         try:
             names = [render(doc[p], px, work) for p, px in zip(chosen, longest, strict=True)]
@@ -228,7 +238,7 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
         corners = layout(sizes, x, y, gap, direction)
         with build_lock:
             meta = read_meta(note)
-            t = time.time() - meta.get('t0', 0)
+            check_room(meta, chosen)  # again: another placement may have finished meanwhile
             added = []
             for name, page, (w, h), (left, top) in zip(names, chosen, sizes, corners, strict=True):
                 os.replace(f'{work}/{name}', f'{note}/images/{name}')
@@ -239,7 +249,8 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
                         src=f'images/{name}',
                         quad=[[round(v, 2) for v in p] for p in quad],
                         uv=[0.0, 0.0, 1.0, 1.0],
-                        t=t,
+                        # Pages are the background, so a replay shows them first.
+                        t=0.0,
                         page=page,
                     )
                 )

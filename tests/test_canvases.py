@@ -18,7 +18,7 @@ from PIL import Image
 import canvases
 import edits
 import storage
-from pdf_fixtures import COLORS, make_pdf
+from pdf_fixtures import COLORS, make_pdf, with_boxes
 from test_viewer import IDENT, drawing
 
 A4 = (595, 842)  # points
@@ -167,6 +167,31 @@ class PlacePdf(Storage):
             canvases.place_pdf(IDENT, self.pdf([A4]), '0', 0, 0, 0)
         self.assertEqual(self.meta(IDENT), before)
 
+    def test_extreme_page_sizes_clamp_or_refuse(self):
+        ident = self.blank()
+        path = self.root / 'sizes.pdf'
+        path.write_bytes(with_boxes(make_pdf([A4, A4]), [(14400, 14400), (72, 36)]))
+        placed = canvases.place_pdf(ident, str(path), '0,1', 0, 0, 10)
+        sides = []
+        for im in placed['images']:
+            with Image.open(self.root / 'NOTES' / ident / im['src']) as img:
+                sides.append(max(img.size))
+        self.assertEqual(sides, [canvases.PAGE_MAX_PX, canvases.PAGE_MIN_PX])
+        self.assertAlmostEqual(placed['images'][0]['quad'][1][0], 14400 * canvases.MM_PER_POINT, places=0)
+        for box in [(0.01, 0.01), (20000, 300), (3000, 20)]:
+            path.write_bytes(with_boxes(make_pdf([A4]), [box]))
+            with self.subTest(box=box):
+                with self.assertRaises(canvases.CanvasError):
+                    canvases.inspect_pdf(str(path))
+                with self.assertRaises(canvases.CanvasError):
+                    canvases.place_pdf(ident, str(path), '0', 0, 0, 0)
+        self.assertEqual(len(self.meta(ident)['images']), 2)
+
+    def test_pages_replay_first(self):
+        ident = self.blank()
+        placed = canvases.place_pdf(ident, self.pdf([A4]), '0', 0, 0, 0)
+        self.assertEqual(placed['images'][0]['t'], 0)
+
     def test_page_count_is_capped(self):
         ident = self.blank()
         with patch.object(canvases, 'MAX_PAGES', 3):
@@ -305,6 +330,10 @@ class Http(unittest.TestCase):
         self.assertEqual(self.call('POST', pdf, b'junk')[0], 422)
         self.assertEqual(self.call('POST', f'/api/notes/{IDENT}/pdf?pages=0', b'x')[0], 404)
         self.assertEqual(self.call('POST', pdf, b'', {'Content-Length': str(2**40)})[0], 413)
+        tiny = with_boxes(make_pdf([A4]), [(0.01, 0.01)])
+        status, body = self.call('POST', f'/api/notes/{made["id"]}/pdf?inspect=1', tiny)
+        self.assertEqual(status, 422)
+        self.assertIn('size', body['error'])
 
 
 if __name__ == '__main__':

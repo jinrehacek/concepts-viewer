@@ -239,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
             except canvases.CanvasError as e:
                 return self.json(422, dict(error=str(e)))
+            except Exception:
+                traceback.print_exc()
+                return self.json(500, dict(error='Something went wrong reading this PDF.'))
         self.json(200, placed)
 
     def do_POST(self):

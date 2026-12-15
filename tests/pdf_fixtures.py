@@ -30,3 +30,14 @@ def make_pdf(sizes, rotations=()):
     doc.save(out)
     doc.close()
     return out.getvalue()
+
+
+def with_boxes(pdf, boxes):
+    """The same PDF with each page's media box set to (width, height) in points, for sizes Pillow can't draw."""
+    doc = pdfium.PdfDocument(pdf)
+    for i, (w, h) in enumerate(boxes):
+        doc[i].set_mediabox(0, 0, w, h)
+    out = io.BytesIO()
+    doc.save(out)
+    doc.close()
+    return out.getvalue()
