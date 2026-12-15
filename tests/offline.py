@@ -9,12 +9,14 @@ can stop and restart it on the same port. Each scenario gets its own browser pro
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -140,6 +142,31 @@ class Device:
         if offline_copy is not None:
             assert page.evaluate("document.getElementById('toast').textContent.includes('Offline')") == offline_copy
         return page
+
+    def kill_tabs(self):
+        """Kills this browser's renderer processes, as a crash or the OS would: no pagehide, no unload.
+        CDP's Page.crash never answers, so the sync API would wait for it forever."""
+        procs = {}
+        for pid in filter(str.isdigit, os.listdir('/proc')):
+            try:
+                with open(f'/proc/{pid}/cmdline', 'rb') as f:
+                    cmd = f.read()  # Chrome rewrites its argv into one string, so match substrings
+                with open(f'/proc/{pid}/stat') as f:
+                    parent = int(f.read().rsplit(')', 1)[1].split()[1])
+            except OSError:
+                continue
+            procs[int(pid)] = (parent, cmd)
+        flag = f'--user-data-dir={self.profile}'.encode()
+        browser = next(pid for pid, (_, cmd) in procs.items() if flag in cmd and b'--type=' not in cmd)
+
+        def descends(pid):
+            while pid in procs and pid != browser:
+                pid = procs[pid][0]
+            return pid == browser
+
+        for pid, (_, cmd) in procs.items():
+            if b'--type=renderer' in cmd and descends(pid):
+                os.kill(pid, signal.SIGKILL)
 
     def offline(self, on):
         self.context.set_offline(on)
@@ -339,7 +366,8 @@ def crash_mid_save(device, server):
     wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the first save to land', page=page)
     draw(page, 360)
     wait_until(lambda: kept_strokes(page) == [2], 'the second stroke kept while the save hangs')
-    device.context.new_cdp_session(page).send('Page.crash')
+    with page.expect_event('crash'):
+        device.kill_tabs()
     page = device.page(note)
     wait_until(lambda: len(server.edits(note)['ink']) == 2, 'the reopened page to send the kept work')
     page.wait_for_function('() => window.__viewer.state().ink === 2')
@@ -424,11 +452,12 @@ def storage_full(device, server):
     edit(page)
     device.offline(True)
     draw(page, 300)
-    page.wait_for_function("() => document.getElementById('toast').textContent.includes('couldn’t keep')")
+    # 'couldn’t keep' shows first, then the failed send replaces it with this warning.
+    page.wait_for_function("() => document.getElementById('toast').textContent.includes('Keep this page open')")
     page.click('#done')
     page.click('#home')
     page.wait_for_timeout(500)
-    assert page.url.endswith(note), 'left the page with changes it couldn’t keep'
+    assert urllib.parse.urlsplit(page.url).path == note, 'left the page with changes it couldn’t keep'
     assert outbox(page) == []
     device.offline(False)
     page.evaluate("dispatchEvent(new Event('online'))")
