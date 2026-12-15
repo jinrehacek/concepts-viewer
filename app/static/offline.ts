@@ -3,6 +3,11 @@
 
 // Also in sw.ts.
 const CACHE = 'concepts-offline-v1';
+// Also in sw.ts. Whatever writes a note's copy of edits.json holds this lock, so checking for a newer copy and
+// writing are one step: an older revision never replaces a newer one.
+const editsLock = (note: string) => `concepts-edits-copy-${note}`;
+const locked = (note: string, write: () => Promise<void>) =>
+  navigator.locks ? navigator.locks.request(editsLock(note), write) : write();
 
 /** After a save, the offline copy of the note's edits becomes what the server now has, so reopening the note
  * offline shows it. Merged saves wait until this tab has the server's result. A copy of a later revision of the same
@@ -12,20 +17,32 @@ export async function cacheEdits(note: string, generation: string, state: string
   const body = state === '{}' ? `{"rev":${rev}}` : `${state.slice(0, -1)},"rev":${rev}}`;
   try {
     const cache = await caches.open(CACHE);
-    const kept = await cache.match(`/n/${note}/edits.json`);
-    if (kept?.headers.get('X-Concepts-Drawing') === generation && ((await kept.json()).rev || 0) > rev) return;
-    await cache.put(
-      `/n/${note}/edits.json`,
-      new Response(body, {
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Concepts-Drawing': generation,
-          // As sw.ts stamps its copies.
-          'X-Concepts-Fetched': String(Date.now()),
-        },
-      }),
-    );
+    await locked(note, async () => {
+      const kept = await cache.match(`/n/${note}/edits.json`);
+      if (kept?.headers.get('X-Concepts-Drawing') === generation && ((await kept.json()).rev || 0) > rev) return;
+      await cache.put(
+        `/n/${note}/edits.json`,
+        new Response(body, {
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Concepts-Drawing': generation,
+            // As sw.ts stamps its copies.
+            'X-Concepts-Fetched': String(Date.now()),
+          },
+        }),
+      );
+    });
   } catch {}
+}
+
+/** This device's copy of a note's edits, if it belongs to this drawing. */
+export async function keptEdits(note: string, generation: string) {
+  try {
+    const kept = await (await caches.open(CACHE)).match(`/n/${note}/edits.json`);
+    return kept?.headers.get('X-Concepts-Drawing') === generation ? await kept.json() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Starts the service worker and hands it what this page loaded before it was in control. */

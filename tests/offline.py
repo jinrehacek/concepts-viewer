@@ -658,6 +658,75 @@ def hanging_recovery(device, server):
     page.close()
 
 
+def recovery_refetch_hangs(device, server):
+    """A closed tab's stroke goes out on reopening, then the server stops answering before the page reads its edits
+    back. The note still opens, with the stroke, from the copy the send refreshed."""
+    note = server.upload('Refetch')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    # Reads that skip the worker: the first refreshes the copy after sending, the second, the page's own, never
+    # returns. A Playwright route that never answers didn't hold that one: the page still opened after 5 seconds.
+    device.context.add_init_script("""(() => {
+      const fetch = window.fetch;
+      window.__reads = 0;
+      window.fetch = function (url, init) {
+        if (init?.cache !== 'no-store' || !String(url).endsWith('edits.json') || ++window.__reads !== 2)
+          return fetch.apply(this, arguments);
+        return new Promise((_, fail) => init.signal?.addEventListener('abort', () => fail(init.signal.reason)));
+      };
+    })()""")
+    page = device.page(note)
+    assert page.evaluate('window.__reads') == 2
+    assert ink(page) == 1, 'the sent stroke is missing'
+    assert outbox(page) == []
+    assert len(server.edits(note)['ink']) == 1
+    page.close()
+
+
+def late_edits_reply(device, server):
+    """A read of edits.json goes out before a save and its reply arrives after it. The copy keeps the saved
+    revision, so the note reopens offline with the stroke."""
+    note = server.upload('Late')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    held = []
+
+    def hold(route):
+        if held:
+            return route.continue_()
+        held.append((route, route.fetch()))  # the server's edits before the save
+
+    device.context.route('**/edits.json', hold)
+    copy_rev = (
+        f"() => caches.open('{CACHE}').then(c => c.match('{note}edits.json')).then(r => r.json()).then(e => e.rev)"
+    )
+    try:
+        page.evaluate("() => { fetch('edits.json'); }")
+        wait_until(lambda: held, 'the read to go out', page=page)
+        draw(page, 300)
+        wait_until(lambda: server.edits(note).get('rev') == 1 and outbox(page) == [], 'the save to land', page=page)
+        wait_js(page, f'() => ({copy_rev})().then(rev => rev === 1)', 'the saved revision in the copy')
+        route, response = held[0]
+        route.fulfill(response=response)
+        page.wait_for_timeout(1500)  # the worker stores the reply as soon as it arrives
+        assert page.evaluate(copy_rev) == 1, 'the late reply replaced the saved revision'
+    finally:
+        device.context.unroute_all(behavior='ignoreErrors')
+    device.offline(True)
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    assert ink(page) == 1, 'the saved stroke is missing offline'
+    device.offline(False)
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -697,6 +766,8 @@ def main():
         list_retries,
         launch_offline,
         hanging_recovery,
+        recovery_refetch_hangs,
+        late_edits_reply,
         deleted_note,
     ]
     only = set(sys.argv[1:])

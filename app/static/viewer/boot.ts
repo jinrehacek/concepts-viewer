@@ -56,8 +56,8 @@ try {
 }
 if (!archived) {
   // Unsaved edits from an earlier visit go out first, or are shown again when offline. See docs/offline.md.
-  recovery = await recover(manifest.id, manifest.generation || manifest.fingerprint, edits, async () => {
-    const response = await fetch('edits.json', { cache: 'no-store' });
+  recovery = await recover(manifest.id, manifest.generation || manifest.fingerprint, edits, async signal => {
+    const response = await fetch('edits.json', { cache: 'no-store', signal });
     if (!response.ok) throw new Error();
     return response.json();
   });

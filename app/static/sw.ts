@@ -56,6 +56,27 @@ async function forget(cache: Cache, keep: (note: string) => boolean) {
 const FETCHED = 'X-Concepts-Fetched';
 const fetchedAt = (response: Response | undefined) => Number(response?.headers.get(FETCHED)) || 0;
 
+// Also in offline.ts, which writes the edits a save leaves. A reply to a request sent before that save can arrive
+// after it, and must not put the older revision back.
+const editsLock = (note: string) => `concepts-edits-copy-${note}`;
+const revOf = async (response: Response | undefined) =>
+  (
+    await response
+      ?.clone()
+      .json()
+      .catch(() => null)
+  )?.rev || 0;
+
+async function keepNewest(cache: Cache, request: Request, response: Response, note: string) {
+  const write = async () => {
+    const kept = await cache.match(request);
+    const drawing = (r: Response) => r.headers.get('X-Concepts-Drawing');
+    if (kept && drawing(kept) === drawing(response) && (await revOf(kept)) > (await revOf(response))) return;
+    await cache.put(request, response);
+  };
+  await (self.navigator.locks ? self.navigator.locks.request(editsLock(note), write) : write());
+}
+
 const generationOf = async (response: Response | undefined) => {
   const meta = await response?.json().catch(() => null);
   return meta ? String(meta.generation || meta.fingerprint) : null;
@@ -96,7 +117,9 @@ async function store(cache: Cache, request: Request, response: Response, started
   }
   const headers = new Headers(response.headers);
   headers.set(FETCHED, String(started));
-  await cache.put(request, new Response(response.body, { status: 200, statusText: response.statusText, headers }));
+  const kept = new Response(response.body, { status: 200, statusText: response.statusText, headers });
+  if (note && path.endsWith('/edits.json')) return keepNewest(cache, request, kept, note);
+  await cache.put(request, kept);
 }
 
 /** The copy of a request, marked as coming from this device. An unseen note's page falls back to any viewer page:

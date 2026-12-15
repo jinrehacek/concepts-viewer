@@ -1,6 +1,7 @@
 // Before the note is drawn: send what earlier visits left unsaved, or, offline, pick up where the last one stopped.
 import { type Attempt, type OutboxRecord, claimOrphans, deleteRecord, latest, newId } from './outbox.js';
 import { SaveError, drainRecord } from './drain.js';
+import { keptEdits } from '../offline.js';
 import type { Edits } from './types.js';
 
 export interface Recovery {
@@ -19,7 +20,12 @@ export interface Recovery {
 const WAIT = 4000;
 const strip = ({ rev: _, ...state }: Edits) => JSON.stringify(state);
 
-export async function recover(note: string, generation: string, edits: Edits, refetch: () => Promise<Edits>) {
+export async function recover(
+  note: string,
+  generation: string,
+  edits: Edits,
+  refetch: (signal: AbortSignal) => Promise<Edits>,
+) {
   const fresh: Recovery = {
     edits,
     key: `${note}/${newId()}`,
@@ -35,7 +41,8 @@ export async function recover(note: string, generation: string, edits: Edits, re
   const left: typeof claimed = [];
   let reachable = true,
     sent = 0;
-  const stop = new AbortController();
+  const stop = new AbortController(),
+    started = Date.now();
   const work = (async () => {
     for (const item of claimed) {
       const { record, release } = item;
@@ -69,12 +76,15 @@ export async function recover(note: string, generation: string, edits: Edits, re
     stop.abort();
     await work;
   }
-  // After a hang, asking the server for its edits would hang too.
+  // After a hang, asking the server for its edits would hang too. The server can also stop answering just now, so
+  // this waits only for what is left of WAIT, and then takes the device's copy, which sending just updated.
   if (sent && !late) {
-    try {
-      fresh.edits = await refetch();
-      fresh.base = strip(fresh.edits);
-    } catch {}
+    const deadline = AbortSignal.timeout(Math.max(1000, started + WAIT - Date.now()));
+    const now: Edits | null = await refetch(deadline).catch(() => keptEdits(note, generation));
+    if (now && (now.rev || 0) >= (fresh.edits.rev || 0)) {
+      fresh.edits = now;
+      fresh.base = strip(now);
+    }
   }
   if (!left.length) return fresh;
   // Offline: show the newest record's edits and carry on from it. Older ones wait for the connection.
