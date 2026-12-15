@@ -1002,6 +1002,62 @@ def copy_full(device, server):
     page.close()
 
 
+def merged_then_moved_on(device, server):
+    """A closed tab's save was merged by the server, the read of the result never returned, and other edits followed.
+    Reopening while that read hangs again shows the server's edits, not the tab's own state from before the merge."""
+    note = server.upload('MergedMovedOn')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    state = server.edits(note)
+    rev = state.pop('rev', 0)
+    server.put(note, dict(state, ink=state.get('ink', []) + [stroke('theirs', 900)]), rev)
+    # Every page reads the server's edits once, the read that would refresh the copy, and it never returns.
+    hang_read(device, 1)
+    home = device.page('/')
+    wait_until(lambda: len(server.edits(note)['ink']) == 2, 'the merged save', page=home)
+    wait_until(lambda: [r['attempt'] for r in outbox(home)] == [None], 'the record waiting for its copy', page=home)
+    home.close()
+    state = server.edits(note)
+    rev = state.pop('rev')
+    server.put(note, dict(state, ink=state['ink'] + [stroke('later', 1000)]), rev)
+    device.context.route_web_socket(LIVE, silent)
+    page = device.page(note)
+    assert ink(page) == 3, 'the page shows the record instead of the server edits'
+    wait_until(lambda: outbox(page) == [], 'a later drain to finish the record', page=page)
+    page.close()
+
+
+def expired_reset(device, server):
+    """Putting everything back after the server's history moved past the tab's revision. The reload merges the reset
+    on this device like any expired save: this tab's stroke goes, the others' stay."""
+    note = server.upload('ExpiredReset')
+    device.context.route_web_socket(LIVE, silent)
+    page = device.page(note)
+    controlled(page, note)
+    page.on('dialog', lambda dialog: dialog.accept())
+    edit(page)
+    draw(page, 300)
+    saved = lambda: len(server.edits(note).get('ink', [])) == 1 and outbox(page) == []  # noqa: E731
+    wait_until(saved, 'the stroke saved', page=page)
+    state = server.edits(note)
+    rev = state.pop('rev')
+    for k in range(55):  # more than edits.KEEP_REVISIONS
+        state['ink'].append(stroke(f'r{k}', 600 + k))
+        rev = server.put(note, state, rev)['rev']
+    with page.expect_navigation():
+        page.click('#reset')
+    others = [f'r{k}' for k in range(55)]
+    wait_until(lambda: [i['id'] for i in server.edits(note)['ink']] == others, 'the reset merged and sent', page=page)
+    wait_until(lambda: outbox(page) == [], 'the outbox to empty', page=page)
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -1053,6 +1109,8 @@ def main():
         ack_after_replace,
         merged_orphan,
         copy_full,
+        merged_then_moved_on,
+        expired_reset,
         deleted_note,
     ]
     only = set(sys.argv[1:])

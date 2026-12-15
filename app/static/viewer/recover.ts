@@ -87,10 +87,17 @@ export async function recover(
       fresh.base = strip(now);
     }
   }
-  if (!left.length) return fresh;
+  // A record with nothing left to send only waits for the copy to have its save, which the server may have merged
+  // with others' edits (see drainRecord). Edits loaded at its revision or later include that save, so the note opens
+  // with them and the record is left for the next drain.
+  const waiting = ({ record }: (typeof left)[number]) =>
+    !record.attempt && record.draft === null && (fresh.edits.rev || 0) >= record.rev;
+  for (const item of left.filter(waiting)) item.release();
+  const open = left.filter(item => !waiting(item));
+  if (!open.length) return fresh;
   // Offline: show the newest record's edits and carry on from it. Older ones wait for the connection.
-  const { record, release } = left.pop()!;
-  for (const other of left) other.release();
+  const { record, release } = open.pop()!;
+  for (const other of open) other.release();
   return {
     ...fresh,
     edits: { ...JSON.parse(latest(record)), rev: record.rev },

@@ -197,7 +197,8 @@ const saves = createSaveQueue<string>({
   },
   retry: (error, failures) =>
     error instanceof SaveError && error.retry ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : null,
-  refused: error => error instanceof SaveError && !error.retry,
+  // An expired save isn't refused: the reload that report() starts merges it on this device and sends it.
+  refused: error => error instanceof SaveError && !error.retry && error.message !== 'expired',
   reload: () => refresh(),
   report(error) {
     const kind = error.message;
