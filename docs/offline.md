@@ -7,7 +7,7 @@ after the browser has been closed, and its edits are sent when the device reconn
 
 | File | Role |
 | --- | --- |
-| `app/static/sw.ts` | The service worker, served as `/sw.js`. It keeps a copy of the pages, scripts and note files that load, and answers from that copy only when the network fails or takes longer than 5 seconds |
+| `app/static/sw.ts` | The service worker, served as `/sw.js`. It keeps a copy of the pages, scripts and note files that load, and answers from that copy only when the network fails or takes longer than 5 seconds. After one such wait it answers from the copy at once, until the network answers again |
 | `app/static/offline.ts`, `app/static/pwa.ts` | Registers the worker and gives it the files the page loaded before the worker took control. On the notes list, it also sends edits that closed tabs left behind |
 | `app/static/manifest.webmanifest` | Name, icons and start page for installing the app |
 | `viewer/queue.ts` | The save queue. An unanswered save is resent unchanged, with the same id, before any newer edits. Failed saves retry with backoff, from 1 to 30 seconds |

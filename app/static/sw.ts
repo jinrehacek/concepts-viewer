@@ -109,16 +109,26 @@ async function copy(cache: Cache, request: Request) {
   return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });
 }
 
+// Set when the network kept a request waiting past PATIENCE, until it answers one. A page loads its modules in
+// rounds, one per level of imports, and a network that takes requests and never answers would make each round wait.
+let stalled = false;
+
 async function networkFirst(event: FetchEvent) {
   const cache = await caches.open(CACHE),
     started = Date.now();
   const network = fetch(event.request).then(async response => {
+    stalled = false;
     await store(cache, event.request, response.clone(), started).catch(() => {});
     return response;
   });
   event.waitUntil(network.catch(() => {}));
+  const patience = stalled || !self.navigator.onLine ? 0 : PATIENCE;
   const slow = new Promise<Response>(resolve =>
-    setTimeout(async () => resolve((await copy(cache, event.request)) || network), PATIENCE),
+    setTimeout(async () => {
+      const hit = await copy(cache, event.request);
+      if (hit && patience) stalled = true;
+      resolve(hit || network);
+    }, patience),
   );
   try {
     return await Promise.race([network, slow]);
