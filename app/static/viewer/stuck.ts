@@ -1,7 +1,7 @@
 // Unsaved work from an earlier visit that the server won't take for this drawing: it was made on a version of the
 // drawing that has since been replaced, or the server refused it. The reader decides what happens to it.
 import { manifest, recovery, toast } from './boot.js';
-import { save, snapshot } from './persistence.js';
+import { save, settle, snapshot } from './persistence.js';
 import { reconcile } from './remote.js';
 import { type OutboxRecord, deleteRecord, latest } from './outbox.js';
 import { OPEN_RECOVERY, RECOVERY, RECOVERY_CHOICE, type RecoveryInfo } from '../bridge.js';
@@ -19,8 +19,9 @@ function unsavedInk(record: OutboxRecord) {
   };
 }
 
-// Edits to the old version's strokes point at stroke numbers, so only new handwriting can move across.
-function carry() {
+// Edits to the old version's strokes point at stroke numbers, so only new handwriting can move across. True once the
+// strokes are saved here, or kept on this device as part of this drawing: only then may the old records go.
+async function carry() {
   const state = snapshot(),
     have = new Set(state.ink.map(i => i.id));
   let added = 0;
@@ -35,9 +36,17 @@ function carry() {
       added++;
     }
   }
-  if (!reconcile(state)) return toast('Those strokes couldn’t be added. Download them instead.', 6000);
+  if (!reconcile(state)) {
+    toast('Those strokes couldn’t be added. Download them instead.', 6000);
+    return false;
+  }
   save();
+  if (!(await settle())) {
+    toast('This device couldn’t keep the added strokes. Download them before you close this page.', 8000);
+    return false;
+  }
   toast(`Added ${added} stroke${added === 1 ? '' : 's'} from your earlier visit.`);
+  return true;
 }
 
 function download() {
@@ -64,7 +73,8 @@ if (stuck.length) {
   addEventListener(RECOVERY_CHOICE, async event => {
     const choice = (event as CustomEvent<string>).detail;
     if (choice === 'download') return download();
-    if (choice === 'carry') carry();
+    // The dialog closed on the choice. If carrying failed, the earlier work stays and the dialog comes back.
+    if (choice === 'carry' && !(await carry())) return dispatchEvent(new Event(OPEN_RECOVERY));
     for (const record of stuck) await deleteRecord(record.key).catch(() => {});
     stuck.length = 0;
     document.getElementById('ui')!.removeAttribute(RECOVERY);

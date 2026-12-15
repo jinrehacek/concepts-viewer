@@ -113,7 +113,7 @@ async function refreshCopy(record: OutboxRecord) {
 }
 
 /** Sends the records of closed tabs. Stops at the first sign of being offline. Records the server refuses for
- * good stay on the device, except for deleted notes. Returns how many records went out. */
+ * good stay on the device, except for deleted notes. `retry` says whether some may go out later. */
 export async function drainOrphans(note?: string) {
   let sent = 0,
     reachable = true;
@@ -131,5 +131,5 @@ export async function drainOrphans(note?: string) {
       release();
     }
   }
-  return sent;
+  return { sent, retry: !reachable };
 }

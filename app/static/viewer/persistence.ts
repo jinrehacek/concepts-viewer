@@ -171,7 +171,11 @@ const saves = createSaveQueue<string>({
   acked(attempt, result) {
     base = bodyOf(attempt.body);
     if (!result.merged) cacheEdits(manifest.id, generation, base, result.rev);
-    if (troubled) toast('Back online. Your changes are saved.');
+    if (troubled) {
+      toast('Back online. Your changes are saved.');
+      // The server is back, so work closed tabs left for this note can go too.
+      drainOrphans(manifest.id);
+    }
     troubled = false;
   },
   retry: (error, failures) =>

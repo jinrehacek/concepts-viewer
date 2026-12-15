@@ -84,12 +84,18 @@ export function lockRecord(key: string, wait = false) {
   });
 }
 
-/** Records of tabs that closed, each locked for the caller. */
+const getRecord = (key: string) => run('readonly', store => store.get(key)) as Promise<OutboxRecord | undefined>;
+
+/** Records of tabs that closed, each locked for the caller. The list only names them: a tab may write its record
+ * again before it closes, so each is read once its lock is held. */
 export async function claimOrphans(note?: string) {
   const claimed: { record: OutboxRecord; release: () => void }[] = [];
-  for (const record of await listRecords(note)) {
-    const release = await lockRecord(record.key);
-    if (release) claimed.push({ record, release });
+  for (const { key } of await listRecords(note)) {
+    const release = await lockRecord(key);
+    if (!release) continue;
+    const record = await getRecord(key).catch(() => undefined);
+    if (record) claimed.push({ record, release });
+    else release();
   }
   return claimed;
 }
