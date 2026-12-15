@@ -1,3 +1,5 @@
+// The bare imports keep the load order from before this file was split. See pointers.ts.
+import './erase.js';
 import { $, view, toast, archived, canvas } from './boot.js';
 import { saves } from './persistence.js';
 import {
@@ -21,6 +23,7 @@ import { rangeMain, rangeLite, data } from './geometry.js';
 import { uploadSpan } from './renderer.js';
 import { stop } from './camera.js';
 import { closePanels } from './panels.js';
+import './color.js';
 import { record, run } from './history.js';
 import { appendStroke, setHidden, refreshBounds, layoutChanged } from './strokes.js';
 import { measureSelection, setSelection } from './selection.js';
@@ -130,11 +133,7 @@ $('size').onchange = () => {
 };
 
 export { setEditing, setTool, removeSelection, duplicateSelection };
-// These moved to their own modules. Other modules can still import them from here.
-export { record, run, undo, redo } from './history.js';
-export { applyMatrix, appendStroke, setHidden, redrawStrokes } from './strokes.js';
-export { measureSelection, selectInside, strokeAt, setSelection } from './selection.js';
-export { inkColor } from './strip.js';
-export { eraseStep, dropErase, recordErase } from './erasing.js';
-export type { EraseStep } from './erasing.js';
+// remote.ts imports these from here.
+export { appendStroke, setHidden, redrawStrokes } from './strokes.js';
+export { setSelection } from './selection.js';
 export { renderLayers } from './layer-panel.js';

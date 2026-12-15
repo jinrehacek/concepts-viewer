@@ -1,7 +1,19 @@
+// Modules set up the page as they load. The bare imports keep the load order from before editing and pointer code
+// moved into modules of their own.
+import './tools.js';
 import { writable, active } from './layers.js';
 import { $, toast, view, canvas, ptrs, calm } from './boot.js';
 import { toWorld, dirty, stop, zoomAt, flyTo, zoomTarget, draw } from './camera.js';
+import './persistence.js';
 import { identity } from './document.js';
+import './editing.js';
+import './replay.js';
+import './panels.js';
+import './menu.js';
+import './minimap.js';
+import './ink.js';
+import './live.js';
+import './ink-metrics.js';
 import { selectInside, strokeAt, setSelection } from './selection.js';
 import { stroke, inkStyle, clearInk, rawInk, addSamples, beginInk, finishInk } from './wet-ink.js';
 import { rub, beginErase, eraseAt, endErase } from './rubbing.js';
