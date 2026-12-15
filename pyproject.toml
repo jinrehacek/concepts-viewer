@@ -5,10 +5,13 @@ description = "Read Concepts notes in the browser as sharp vector strokes."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "channels>=4.3.2",
+    "django>=6.1.4",
     "msgpack>=1.1.2",
     "pillow>=13.0.0",
     "pypdfium2>=5.15.2",
-    "websockets>=15.0.1",
+    "uvicorn>=0.57.0",
+    "websockets>=17.4",  # the WebSocket protocol for uvicorn, and the client in tests
 ]
 
 [dependency-groups]

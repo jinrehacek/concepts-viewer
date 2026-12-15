@@ -1,5 +1,6 @@
 """On-disk notes, library layout, replacement and recovery."""
 
+import contextlib
 import json
 import os
 import re
@@ -49,19 +50,54 @@ def resources(folder):
         return {i.filename: (i.CRC, i.file_size) for i in archive.infolist() if i.filename.startswith('resources/')}
 
 
+def sync_dir(path):
+    """Make renames and new files in a folder survive a power cut."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_file(path):
+    with open(path, 'rb') as f:
+        os.fsync(f.fileno())
+
+
+def sync_tree(root):
+    """Put every file and folder under root on disk, so a renamed folder never arrives with empty files."""
+    for folder, _, files in os.walk(root):
+        for name in files:
+            sync_file(f'{folder}/{name}')
+        sync_dir(folder)
+
+
 def write_json(path, obj):
     # A temp file of its own, so two requests writing at once can't interleave into one file.
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix='.tmp')
-    with os.fdopen(fd, 'w') as f:
-        json.dump(obj, f, separators=(',', ':'))
-    os.replace(tmp, path)
+    folder = os.path.dirname(path) or '.'
+    fd, tmp = tempfile.mkstemp(dir=folder, suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(obj, f, separators=(',', ':'))
+            f.flush()
+            # On disk before the rename, so a crash leaves the old file or the new one, never an empty one.
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(tmp)
+        raise
+    sync_dir(folder)
 
 
 def install(ident, built):
+    # The upload is still private. Flush its source and images before blocking other notes' saves.
+    sync_tree(built)
     with edits_lock:
         target = f'{NOTES}/{ident}'
         if not os.path.isdir(target):
             os.rename(built, target)
+            sync_dir(NOTES)
             return
         with open(f'{target}/notes.json') as f:
             old_meta = json.load(f)
@@ -77,11 +113,14 @@ def install(ident, built):
                 path = f'{target}/{name}'
                 if os.path.isdir(path):
                     shutil.copytree(path, f'{built}/{name}')
+                    sync_tree(f'{built}/{name}')
                 elif os.path.isfile(path):
                     shutil.copy(path, f'{built}/{name}')
+                    sync_file(f'{built}/{name}')
         # The note's profile (heading colours, hand-tuned sections) is kept across uploads.
         if os.path.exists(f'{target}/profile.json'):
             shutil.copy(f'{target}/profile.json', f'{built}/profile.json')
+            sync_file(f'{built}/profile.json')
         # A name given in the viewer outlives re-uploads of the file.
         if old_meta.get('renamed'):
             meta.update(title=old_meta['title'], renamed=True)
@@ -93,11 +132,13 @@ def install(ident, built):
         key = 'same' if same else str(uuid.uuid4())
         pending = f'{PENDING}/{ident}.{key}'
         os.rename(target, pending)
+        sync_dir(PENDING)
         try:
             os.rename(built, target)
         except BaseException:
             os.rename(pending, target)
             raise
+        sync_dir(NOTES)
         finish_swap(ident, key)
 
 
@@ -106,15 +147,27 @@ def finish_swap(ident, key):
     target = f'{NOTES}/{ident}'
     if not os.path.exists(target):
         os.rename(pending, target)
+        sync_dir(NOTES)
     elif key == 'same':
         shutil.rmtree(pending)
     else:
         os.rename(pending, f'{ARCHIVE}/{key}')
+        sync_dir(ARCHIVE)
+    sync_dir(PENDING)
 
 
 def initialize():
+    """Run once at startup, before serving: one server owns the data folder (server.py)."""
     for path in (NOTES, TMP, ARCHIVE, PENDING):
         os.makedirs(path, exist_ok=True)
+    # Work folders and spooled bodies of uploads that died with the last process.
+    for name in os.listdir(TMP):
+        path = f'{TMP}/{name}'
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
     for name in os.listdir(PENDING):
         finish_swap(*name.split('.', 1))
     upgrade_notes()
@@ -164,11 +217,13 @@ def upgrade_notes():
             if m.get('format', 0) >= exporter.FORMAT or not os.path.exists(f'{base}/source.concepts'):
                 continue
             work = tempfile.mkdtemp(dir=TMP)
-            exporter.export(f'{base}/source.concepts', m['title'], f'{work}/note')
-            stamp(f'{work}/note', ident, m.get('source'))
-            shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
-            install(ident, f'{work}/note')
-            shutil.rmtree(work, ignore_errors=True)
+            try:
+                exporter.export(f'{base}/source.concepts', m['title'], f'{work}/note')
+                stamp(f'{work}/note', ident, m.get('source'))
+                shutil.copy2(f'{base}/source.concepts', f'{work}/note/source.concepts')
+                install(ident, f'{work}/note')
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
             print(f'upgraded {ident}', flush=True)
         except Exception:
             traceback.print_exc()

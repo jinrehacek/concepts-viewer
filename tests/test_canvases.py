@@ -356,7 +356,8 @@ class Http(unittest.TestCase):
                 connection.putheader('X-Concepts-Action', '1')
                 connection.putheader('Content-Length', '-1')
                 connection.endheaders()
-                self.assertEqual(connection.getresponse().status, 411)
+                # Uvicorn rejects negative lengths before routing the request to Django.
+                self.assertEqual(connection.getresponse().status, 400)
                 connection.close()
         self.assertEqual(self.call('POST', '/api/notes/blank', b'{}', {'X-Concepts-Action': '0'})[0], 403)
         self.assertEqual(self.call('POST', '/api/notes/blank', b'{"title": " "}')[0], 400)

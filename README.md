@@ -1,18 +1,69 @@
 # Concepts notes viewer
 
 Upload `.concepts` files (Android/Windows), one or many at once, and read them in the browser as sharp vector strokes.
-iPad `.concept` files are rejected.
+iPad `.concept` files are rejected. Several people can open the same note, draw on it together and follow each
+other's view.
 
-Live, tailnet only: <https://server.mole-tint.ts.net:8449/>
+Uploading a file again updates the note and keeps its link. A note is matched by the drawing's Concepts identifier
+and the file name, because Concepts keeps the identifier when a drawing is duplicated. Uploaded files are converted
+and stored, so keep your originals.
 
-Runs on `server` from `~/Serving/concepts-viewer`. Notes live in `data/` there, which isn't in the backup
-config; uploaded files are converted, so keep your originals. Uploading a file again updates the note and keeps its link. A note is matched by the drawing's
-Concepts identifier and the file name, because Concepts keeps the identifier when a drawing is duplicated.
+This project isn't affiliated with TopHatch, the maker of Concepts. The file format was worked out from real files.
+
+## Run it
+
+You need Docker with Compose.
+
+    mkdir -p data
+    docker compose up -d --build
+
+The viewer listens on <http://127.0.0.1:8769/>, and notes go to `./data`. Compose reads `VIEWER_PORT` and
+`VIEWER_DATA` from the environment or a `.env` file to change either.
+
+There is no login. Anyone who can reach the port can read, edit, rename and delete every note. Publish it only
+on a private network, or behind a reverse proxy that does the authentication. The maintainer's instance is reachable
+only over a Tailscale tailnet.
+
+The container runs as user 1000 with a read-only root filesystem, so the data folder must be writable by uid 1000.
+If the folder doesn't exist, Docker creates it owned by root, and the server exits with a message saying so.
+
+### Configuration
+
+The server reads these environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATA_DIR` | `/data` | Folder for notes, the archive and the library layout |
+| `PORT` | `8000` | Port the server listens on, on all interfaces |
+| `HOME_LINK` | unset | URL for a footer link on the notes list. Unset, there is no footer |
+| `SHOW_PALETTE` | unset | `1` shows a link to `palette.png` on the notes list |
+| `MAX_UPLOAD_BYTES` | 2 GiB | Largest accepted upload |
+| `ALLOWED_HOSTS` | `*` | Comma-separated host names the server answers to |
+| `SECRET_KEY` | random per start | Not used yet. Sessions or accounts will need a fixed one |
+
+`compose.yaml` defaults `HOME_LINK` and `SHOW_PALETTE` to the maintainer's instance. That gives a footer link to the
+maintainer's server and a link to their colour legend. To turn both off, put this in a `.env` file next to
+`compose.yaml`:
+
+    HOME_LINK=
+    SHOW_PALETTE=0
+
+### Data folder
+
+Each note is a folder in `notes/` holding `notes.json`, `notes.bin`, the uploaded `source.concepts`, extracted
+images, `edits.json` and the last 50 edit states in `history/`. A replaced drawing moves to `archive/` with its edits.
+`library.json` holds folders and the order of the notes list. Back the whole folder up while the server is stopped.
+The server writes each JSON file to a temporary file, syncs it to disk and renames it over the old one, so a crash
+leaves either the old file or the new one.
+
+Only one server process may use a data folder. Live drawing rooms and the locks that order saves are kept in the
+server's memory, and the server holds `.server.lock` in the data folder to refuse a second process.
 
 ## Develop
 
-The server is Python, managed with uv. The browser code is strict TypeScript in `app/static`. esbuild compiles each
-`.ts` file to a `.js` file beside it, and git ignores those.
+The server is Python 3.13, managed with uv. The browser code is strict TypeScript in `app/static`, with a few React
+components. `npm run build` writes the compiled `.js` and `.css` files beside the sources, and git ignores them.
+`docs/frontend.md` covers the browser build and the git hooks. `docs/backend.md` covers the server.
 
     uv sync && npm ci
     npm run watch                          # recompiles on save
@@ -29,10 +80,12 @@ Before pushing, run what CI runs:
 
 Biome doesn't sort imports. Module order matters here, because the viewer's modules set up the page as they load.
 
-## Deploy
+## Maintainer's deployment
 
-    rsync -a --delete --exclude data --exclude __pycache__ --exclude node_modules --exclude .venv ./ server:Serving/concepts-viewer/
-    ssh server 'cd ~/Serving/concepts-viewer && docker compose up -d --build'
+The maintainer's instance runs on a host called `server` from `~/Serving/concepts-viewer`, published on the tailnet
+at <https://server.mole-tint.ts.net:8449/>. A second Compose project, `notes-viewer`, runs the same image.
+`./deploy.sh` builds the revision on GitHub `main` there, copies both data folders aside and restarts both services.
+The concepts-viewer data folder isn't in the host's backup config.
 
 Tailscale Serve was set once, and persists:
 
@@ -84,3 +137,7 @@ new ink. The note's data isn't rewritten and the Concepts file is never touched.
 carry over only when an upload has the same drawing data; a changed file clears them.
 
 Each note keeps the uploaded file as `source.concepts`. Bump `FORMAT` in `concepts.py` and stored notes rebuild on start.
+
+## License
+
+There is no license yet, so the code isn't open source. Choosing one is still an open decision.
