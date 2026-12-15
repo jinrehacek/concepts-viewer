@@ -621,6 +621,43 @@ def list_retries(device, server):
     home.close()
 
 
+def launch_offline(device, server):
+    """A device that only ever opened a note directly can still open the installed app, the notes list, offline."""
+    note = server.upload('Direct')
+    page = device.page(note)
+    controlled(page, note)
+    wait_js(
+        page, f"() => caches.open('{CACHE}').then(c => c.match('/static/home.js')).then(Boolean)", 'the notes list kept'
+    )
+    device.offline(True)
+    page.goto('/')
+    page.wait_for_selector(f'#list a[href="{note}"]')
+    device.offline(False)
+    page.close()
+
+
+def hanging_recovery(device, server):
+    """A closed tab left a stroke, and the network now takes requests without answering. The note opens with the
+    stroke, and the device keeps it."""
+    note = server.upload('Hung')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    device.context.route('**/*', lambda route: None)  # never answered
+    try:
+        page = device.page(note)
+        assert ink(page) == 1, 'the kept stroke is missing'
+        assert kept_strokes(page) == [1]
+    finally:
+        device.context.unroute_all(behavior='ignoreErrors')
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -658,6 +695,8 @@ def main():
         fresh_after_idle,
         slow_first_visit,
         list_retries,
+        launch_offline,
+        hanging_recovery,
         deleted_note,
     ]
     only = set(sys.argv[1:])

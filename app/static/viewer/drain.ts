@@ -17,11 +17,16 @@ const offline = () => new SaveError('offline', true);
 // The save id travels in the body: older servers ignore it, and no header has to be added to each server.
 const withId = (body: string, id: string) => `{"save":"${id}"${body === '{}' ? '' : ','}${body.slice(1)}`;
 
-export async function putEdits(note: string, generation: string, attempt: Attempt) {
+// A save that hangs longer than this is given up and sent again, with the same id. Until then it holds up the rest.
+const SEND_LIMIT = 60000;
+
+export async function putEdits(note: string, generation: string, attempt: Attempt, signal?: AbortSignal) {
+  const limit = AbortSignal.timeout(SEND_LIMIT);
   let response: Response;
   try {
     response = await fetch(`/api/notes/${note}/edits`, {
       method: 'PUT',
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
       headers: {
         'X-Concepts-Action': '1',
         'Content-Type': 'application/json',
@@ -44,10 +49,10 @@ export async function putEdits(note: string, generation: string, attempt: Attemp
 }
 
 /** The server's edits now, bypassing the offline copy. */
-export async function fetchEdits(note: string, generation: string) {
+export async function fetchEdits(note: string, generation: string, signal?: AbortSignal) {
   let response: Response;
   try {
-    response = await fetch(`/n/${note}/edits.json`, { cache: 'no-store' });
+    response = await fetch(`/n/${note}/edits.json`, { cache: 'no-store', signal });
   } catch {
     throw offline();
   }
@@ -62,8 +67,8 @@ export async function fetchEdits(note: string, generation: string) {
 
 // The server's history no longer reaches back to the record's base, or the record has edits never sent. Merge here
 // against the server's current edits, and send the result as a new save from that revision.
-async function mergeOnto(record: OutboxRecord, mine: string) {
-  const theirs = await fetchEdits(record.note, record.generation);
+async function mergeOnto(record: OutboxRecord, mine: string, signal?: AbortSignal) {
+  const theirs = await fetchEdits(record.note, record.generation, signal);
   const body = JSON.stringify(mergeEdits(JSON.parse(record.base), JSON.parse(mine), theirs.state));
   Object.assign(record, {
     attempt: { id: newId(), body, revision: theirs.rev, continuation: false },
@@ -75,41 +80,42 @@ async function mergeOnto(record: OutboxRecord, mine: string) {
   await putRecord(record);
 }
 
-/** Sends everything in a record, updating it in place and on disk after each step, then deletes it. */
-export async function drainRecord(record: OutboxRecord) {
+/** Sends everything in a record, updating it in place and on disk after each step, then deletes it. Aborting the
+ * signal stops it as if the connection had dropped. */
+export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
   let sent = false;
   for (;;) {
     const attempt = record.attempt;
     if (attempt) {
       let result: { rev: number; merged: boolean };
       try {
-        result = await putEdits(record.note, record.generation, attempt);
+        result = await putEdits(record.note, record.generation, attempt, signal);
       } catch (error) {
         if ((error as Error).message !== 'expired') throw error;
         // The draft holds everything the attempt does, and what came after it.
-        await mergeOnto(record, record.draft ?? attempt.body);
+        await mergeOnto(record, record.draft ?? attempt.body, signal);
         continue;
       }
       Object.assign(record, { attempt: null, base: attempt.body, rev: result.rev, continuation: result.merged });
       await putRecord(record);
       sent = true;
-    } else if (record.draft !== null) await mergeOnto(record, record.draft);
+    } else if (record.draft !== null) await mergeOnto(record, record.draft, signal);
     else {
-      if (sent) await refreshCopy(record);
+      if (sent) await refreshCopy(record, signal);
       return deleteRecord(record.key);
     }
   }
 }
 
 // The offline copy of the note's edits still predates what was just sent, and with the record gone nothing else on
-// this device would show the sent work offline. A merged save didn't end at the record's state: ask the server.
-async function refreshCopy(record: OutboxRecord) {
+// this device would show the sent work offline. The answer to a save may be older than the server's edits, after a
+// merge or a resend, so the copy is the server's edits now. Failing that, the record's state, unless the copy is newer.
+async function refreshCopy(record: OutboxRecord, signal?: AbortSignal) {
   try {
-    const { rev, state } = record.continuation
-      ? await fetchEdits(record.note, record.generation)
-      : { rev: record.rev, state: null };
-    await cacheEdits(record.note, record.generation, state ? JSON.stringify(state) : record.base, rev);
+    const { rev, state } = await fetchEdits(record.note, record.generation, signal);
+    return cacheEdits(record.note, record.generation, JSON.stringify(state), rev);
   } catch {}
+  if (!record.continuation) await cacheEdits(record.note, record.generation, record.base, record.rev);
 }
 
 /** Sends the records of closed tabs. Stops at the first sign of being offline. Records the server refuses for

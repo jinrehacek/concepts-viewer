@@ -35,6 +35,7 @@ export async function recover(note: string, generation: string, edits: Edits, re
   const left: typeof claimed = [];
   let reachable = true,
     sent = 0;
+  const stop = new AbortController();
   const work = (async () => {
     for (const item of claimed) {
       const { record, release } = item;
@@ -45,7 +46,7 @@ export async function recover(note: string, generation: string, edits: Edits, re
       }
       try {
         if (!reachable) throw new SaveError('offline', true);
-        await drainRecord(record);
+        await drainRecord(record, stop.signal);
         sent++;
         release();
       } catch (error) {
@@ -61,16 +62,15 @@ export async function recover(note: string, generation: string, edits: Edits, re
       }
     }
   })();
-  // A hanging connection mustn't keep the note from opening. Whatever is still being sent arrives through the
-  // live connection like another editor's save.
+  // A hanging connection mustn't keep the note from opening. What is still being sent stops as if offline, and the
+  // note opens with it below. The save ids make sending it again later safe.
   const late = await Promise.race([work.then(() => false), new Promise(r => setTimeout(r, WAIT, true))]);
   if (late) {
-    work.then(() => {
-      for (const { release } of left) release();
-    });
-    return fresh;
+    stop.abort();
+    await work;
   }
-  if (sent) {
+  // After a hang, asking the server for its edits would hang too.
+  if (sent && !late) {
     try {
       fresh.edits = await refetch();
       fresh.base = strip(fresh.edits);

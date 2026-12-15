@@ -11,6 +11,10 @@ const CACHE = 'concepts-offline-v1';
 const PATIENCE = 5000;
 const NOTE = /^\/n\/([0-9a-fA-F-]{32,36})\//;
 const FILES = ['/', '/api/notes', '/api/library', '/manifest.webmanifest', '/favicon.svg'];
+// The installed app opens the notes list, so it is kept even when this device has only opened notes directly. Its
+// lists change, so they are fetched again each time. pwa.js and its imports load on every page.
+const LAUNCH = ['/', '/static/home.js', '/static/home.css'];
+const LISTS = ['/api/notes', '/api/library'];
 
 function cacheable(url: URL) {
   if (url.origin !== location.origin) return false;
@@ -147,7 +151,8 @@ self.addEventListener('fetch', event => {
   event.respondWith(networkFirst(event));
 });
 
-// A page loaded before this worker controlled it lists what it fetched, so its first visit is kept too.
+// A page loaded before this worker controlled it lists what it fetched, so its first visit is kept too. Each page
+// sends its list, which also keeps the notes list ready to open offline.
 self.addEventListener('message', event => {
   const urls: unknown = event.data?.warm;
   if (!Array.isArray(urls)) return;
@@ -158,9 +163,10 @@ self.addEventListener('message', event => {
       const cache = await caches.open(CACHE);
       // All at once: the sooner the copy is complete, the sooner the reader can go offline.
       await Promise.all(
-        urls.map(async href => {
+        [...urls, ...LAUNCH, ...LISTS].map(async href => {
           const url = new URL(String(href), location.origin);
-          if (!cacheable(url) || (await cache.match(url.href, { ignoreVary: true }))) return;
+          if (!cacheable(url)) return;
+          if (!LISTS.includes(url.pathname) && (await cache.match(url.href, { ignoreVary: true }))) return;
           const request = new Request(url.href),
             started = Date.now();
           await fetch(request)

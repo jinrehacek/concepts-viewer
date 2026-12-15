@@ -26,7 +26,10 @@ after the browser has been closed, and its edits are sent when the device reconn
 3. On a network error or a 5xx answer, the record stays, and a toast says the changes are kept on the device. The
    queue retries with backoff. It also retries when the browser reports `online` and when the live connection reopens.
 4. When the tab closes, its lock is released. The next page that opens the note sends the record first. If that
-   page is offline, it shows the record's edits and takes the record over. The notes list sends records for every note.
+   page is offline, it shows the record's edits and takes the record over. If the server hasn't answered after
+   4 seconds, the page stops waiting and shows the record's edits too. The notes list sends records for every note.
+
+A save that gets no answer within 60 seconds is cancelled and retried later with the same id.
 
 The save id travels in the request body as `save`. The server remembers the last 200 ids per note in
 `history/saves.json`. A save that arrives twice, because its answer was lost, is applied once. The server answers
