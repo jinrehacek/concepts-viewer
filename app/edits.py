@@ -8,10 +8,16 @@ import re
 from storage import edits_lock, write_json
 
 KEEP_REVISIONS = 50  # past edit states kept per note, in history/, to merge saves that crossed
+KEEP_SAVES = 200  # ids of recent saves, in history/saves.json, so a save resent after a lost answer applies once
 
 
 def clean_edits(edits):
-    """Normalize known fields and retain stroke metadata from newer viewers."""
+    """Normalize known fields and retain stroke metadata from newer viewers.
+    An optional `save` id names one attempt, so a resent save is applied once."""
+    save = edits.get('save')
+    if save is not None and not valid_id(save):
+        raise ValueError
+    edits = {k: v for k, v in edits.items() if k != 'save'}
 
     def matrix(v):
         if len(v) not in (2, 6):
@@ -39,6 +45,8 @@ def clean_edits(edits):
     ids = [i['id'] for i in clean['ink']]
     if len(set(ids)) != len(ids) or any(not valid_id(k) for k in ids):
         raise ValueError
+    if save is not None:
+        clean['save'] = save
     return clean
 
 
@@ -127,11 +135,24 @@ def read_edits(target):
 
 
 def save_edits(target, mine, base_rev, drawing, continuation=False):
+    save = mine.get('save')
+    mine = {k: v for k, v in mine.items() if k != 'save'}
+    history = f'{target}/history'
     with edits_lock:
         with open(f'{target}/notes.json') as f:
             meta = json.load(f)
             if not drawing or drawing != meta.get('generation', meta.get('fingerprint')):
                 raise Conflict('replaced')
+        done = {}
+        if save is not None:
+            try:
+                with open(f'{history}/saves.json') as f:
+                    done = json.load(f)
+            except FileNotFoundError:
+                pass
+            if save in done:
+                rev, merged = done[save]
+                return rev, merged
         current = read_edits(target)
         rev = current.pop('rev', 0)
         # Older tabs know nothing about layers. An empty reset still clears them.
@@ -146,7 +167,6 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 ink=ink,
             )
         mine = keep_pressure(mine, current)
-        history = f'{target}/history'
         os.makedirs(history, exist_ok=True)
         if not os.path.exists(f'{history}/{rev}.json'):
             write_json(f'{history}/{rev}.json', current)
@@ -169,6 +189,9 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
             write_json(f'{history}/{rev}.local.json', mine)
         write_json(f'{history}/{rev}.json', result)
         write_json(f'{target}/edits.json', dict(result, rev=rev))
+        if save is not None:
+            done[save] = [rev, merged]
+            write_json(f'{history}/saves.json', dict(list(done.items())[-KEEP_SAVES:]))
         for name in os.listdir(history):
             match = re.fullmatch(r'(\d+)(?:\.local)?\.json', name)
             if match and int(match[1]) <= rev - KEEP_REVISIONS:
