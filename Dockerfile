@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # The browser code is TypeScript. esbuild compiles it here, so Node stays out of the runtime image.
-FROM node:24-trixie-slim AS web
+FROM node:25-trixie-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
