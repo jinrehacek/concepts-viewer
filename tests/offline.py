@@ -1058,6 +1058,77 @@ def expired_reset(device, server):
     page.close()
 
 
+def copy_full_drain(device, server):
+    """The notes list sends two closed tabs' records while the copy can't be written. The first was already answered
+    and only waits for its copy. That doesn't hold up the second, which still has a stroke to send."""
+    full = """() => {
+      const put = Cache.prototype.put;
+      Cache.prototype.put = function (...args) {
+        if (!String(args[0]).endsWith('edits.json')) return put.apply(this, args);
+        return Promise.reject(new DOMException('Quota exceeded', 'QuotaExceededError'));
+      };
+    }"""
+    first, second = server.upload('CopyFullFirst'), server.upload('CopyFullSecond')
+    page = device.page(first)
+    controlled(page, first)
+    page.evaluate(full)
+    edit(page)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(first).get('ink', [])) == 1, 'the first save', page=page)
+    wait_until(lambda: kept_strokes(page) == [1], 'a record of the saved stroke', page=page)
+    page.close()
+    page = device.page(second)
+    controlled(page, second)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1, 1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    device.context.add_init_script(f'({full})()')
+    home = device.page('/')
+    wait_until(lambda: len(server.edits(second).get('ink', [])) == 1, 'the second record sent', page=home)
+    # Both records stay, with nothing left to send, until the copy can take them.
+    emptied = lambda: all(r['attempt'] is None and r['draft'] is None for r in outbox(home))  # noqa: E731
+    wait_until(emptied, 'both records waiting for the copy', page=home)
+    assert len(outbox(home)) == 2
+    home.close()
+
+
+def unkept_expired_reset(device, server):
+    """Putting everything back when the device can't keep it and the server's history moved past the tab. A reload
+    would lose the reset, so the page stays and says so."""
+    note = server.upload('UnkeptReset')
+    device.context.route_web_socket(LIVE, silent)
+    page = device.context.new_page()
+    page.add_init_script("""(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (window.full) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+    })()""")
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    controlled(page, note)
+    page.on('dialog', lambda dialog: dialog.accept())
+    edit(page)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the stroke saved', page=page)
+    state = server.edits(note)
+    rev = state.pop('rev')
+    for k in range(55):  # more than edits.KEEP_REVISIONS
+        state['ink'].append(stroke(f'r{k}', 600 + k))
+        rev = server.put(note, state, rev)['rev']
+    page.evaluate('window.full = window.stayed = true')
+    page.click('#reset')
+    page.wait_for_function("() => document.getElementById('toast').textContent.includes('too far behind')")
+    page.wait_for_timeout(1000)
+    assert page.evaluate('window.stayed === true'), 'the page reloaded and lost the reset'
+    assert len(server.edits(note)['ink']) == 56
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -1111,6 +1182,8 @@ def main():
         copy_full,
         merged_then_moved_on,
         expired_reset,
+        copy_full_drain,
+        unkept_expired_reset,
         deleted_note,
     ]
     only = set(sys.argv[1:])

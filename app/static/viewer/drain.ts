@@ -116,17 +116,16 @@ export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
 // this device would show the sent work offline. The answer to a save may be older than the server's edits, after a
 // merge or a resend, so the copy is the server's edits now. Failing that, the record's state, unless the copy is newer.
 // A merged result is only on the server, so the record stays until it can be read. It also stays while the copy
-// can't be written, for example because storage is full.
+// can't be written, for example because storage is full: that throws a 'storage' error, which says nothing about
+// the server. A deleted or replaced drawing has no copy to bring up to date.
 async function refreshCopy(record: OutboxRecord, signal?: AbortSignal) {
   let copied: boolean;
   try {
     const { rev, state } = await fetchEdits(record.note, record.generation, signal);
     copied = await cacheEdits(record.note, record.generation, JSON.stringify(state), rev);
   } catch (error) {
-    if (record.continuation) {
-      if (error instanceof SaveError && error.retry) throw error;
-      return;
-    }
+    if (error instanceof SaveError && !error.retry) return;
+    if (record.continuation) throw error;
     copied = await cacheEdits(record.note, record.generation, record.base, record.rev);
   }
   if (!copied) throw new SaveError('storage', true);
@@ -146,6 +145,8 @@ export async function drainOrphans(note?: string) {
       }
     } catch (error) {
       if (error instanceof SaveError && error.message === 'gone') await deleteRecord(record.key).catch(() => {});
+      // The server has the record's saves. The next drain tries the copy again, and the other records go out now.
+      else if (error instanceof SaveError && error.message === 'storage') sent++;
       else if (!(error instanceof SaveError) || error.retry) reachable = false;
     } finally {
       release();

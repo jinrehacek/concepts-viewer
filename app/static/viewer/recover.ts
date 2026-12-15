@@ -58,6 +58,12 @@ export async function recover(
         release();
       } catch (error) {
         const kind = error instanceof SaveError ? error : new SaveError('offline', true);
+        if (kind.message === 'storage') {
+          // Sent, but the copy couldn't take it. The record stays for a later drain, and the page reads the server.
+          sent++;
+          release();
+          continue;
+        }
         if (kind.retry) {
           reachable = false;
           left.push(item);
