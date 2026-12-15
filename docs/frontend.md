@@ -52,6 +52,7 @@ The Docker image builds the frontend in its `web` stage, with `npm ci --ignore-s
 - `changes` skips the code jobs when a pull request touches only Markdown and `docs/`.
 - `lint` runs ruff.
 - `web` runs Biome, tsc, the build and `npm audit --audit-level=high`.
-- `test` runs the Python unit tests, the Node tests and the Playwright browser test.
+- `suites` runs four jobs in parallel. One runs Python and Node tests, one runs the editor and canvas tests, and two split the offline scenarios. Pass `--shard 1` or `--shard 2` to `tests/offline.py` to reproduce either half locally.
+- `test` requires all four jobs to pass on code changes.
 - `workflows` runs actionlint and zizmor on the workflow files.
 - `docker` builds the image, runs it read-only like `compose.yaml` and requests `/healthz`, `/` and each built static file.

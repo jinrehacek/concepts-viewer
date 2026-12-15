@@ -84,7 +84,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  test:
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unit, browser, offline-1, offline-2]
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -105,12 +109,35 @@ jobs:
       - run: uv sync
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - run: uv run --no-sync python -m unittest discover -s tests
-      - run: node --test tests/queue.mjs tests/ink.mjs tests/outbox.mjs
-      - run: uv run --no-sync playwright install --with-deps chromium
-      - run: uv run --no-sync python tests/browser.py
-      - run: uv run --no-sync python tests/browser_canvases.py
-      - run: uv run --no-sync python tests/offline.py
+      - name: Python and Node tests
+        if: matrix.suite == 'unit'
+        run: |
+          uv run --no-sync python -m unittest discover -s tests
+          node --test tests/queue.mjs tests/ink.mjs tests/outbox.mjs
+      - run: uv run --no-sync playwright install --with-deps --only-shell chromium
+        if: matrix.suite != 'unit'
+      - name: Editor and canvases
+        if: matrix.suite == 'browser'
+        run: |
+          uv run --no-sync python tests/browser.py
+          uv run --no-sync python tests/browser_canvases.py
+      - name: Offline scenarios
+        if: startsWith(matrix.suite, 'offline-')
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: uv run --no-sync python tests/offline.py --shard "${SUITE#offline-}"
+
+  # Keep one required check. A failed dependency would otherwise skip it.
+  test:
+    needs: [changes, suites]
+    if: always() && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every suite to pass
+        env:
+          RESULT: ${{ needs.suites.result }}
+        run: test "$RESULT" = success
 
   docker:
     needs: changes
