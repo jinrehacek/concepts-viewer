@@ -7,12 +7,12 @@ services:
     restart: unless-stopped
     # Loopback only. Tailscale Serve publishes it to the tailnet on port 8449.
     ports:
-      - "127.0.0.1:8769:8000"
+      - "127.0.0.1:${VIEWER_PORT:-8769}:8000"
     environment:
       HOME_LINK: https://server.mole-tint.ts.net/
       SHOW_PALETTE: "${SHOW_PALETTE:-1}"
     volumes:
-      - ./data:/data
+      - ${VIEWER_DATA:-./data}:/data
     read_only: true
     tmpfs:
       - /tmp
