@@ -24,6 +24,7 @@ import {
   recolored,
 } from './document.js';
 import { removedImages } from './images.js';
+import { paper } from './paper.js';
 import { type Kept, createSaveQueue } from './queue.js';
 import { SaveError, drainOrphans, fetchEdits, putEdits } from './drain.js';
 import { type OutboxRecord, deleteRecord, lockRecord, newId, putRecord } from './outbox.js';
@@ -94,6 +95,8 @@ const snapshot = () => {
     hiddenImages: [...removedImages],
     colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])),
     ink,
+    // Left out until someone picks a paper. The server keeps a stored one when a save has none.
+    ...(paper.current && { paper: { ...paper.current } }),
   };
 };
 

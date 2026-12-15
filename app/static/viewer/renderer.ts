@@ -156,4 +156,18 @@ const sizeGlass = () => {
 gl.enable(gl.BLEND);
 gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-export { sizeGlass, imgProg, emptyVao, U, inkProg, vao, inst, bindChunk, glassFbo, blitProg, glassTex, uploadSpan };
+export {
+  program,
+  sizeGlass,
+  imgProg,
+  emptyVao,
+  U,
+  inkProg,
+  vao,
+  inst,
+  bindChunk,
+  glassFbo,
+  blitProg,
+  glassTex,
+  uploadSpan,
+};

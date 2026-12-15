@@ -8,6 +8,8 @@ import re
 from storage import edits_lock, write_json
 
 KEEP_REVISIONS = 50  # past edit states kept per note, in history/, to merge saves that crossed
+PAPER_KINDS = ('plain', 'dotted', 'square', 'ruled')
+PAPER_SPACING = (1.0, 200.0)  # canvas units, which are millimetres
 KEEP_SAVES = 200  # ids of recent saves, in history/saves.json, so a save resent after a lost answer applies once
 
 
@@ -41,6 +43,8 @@ def clean_edits(edits):
             if not valid_id(key) or not isinstance(name, str) or not 1 <= len(name.strip()) <= 64:
                 raise ValueError
             clean['layers'][key] = name.strip()
+    if 'paper' in edits:
+        clean['paper'] = clean_paper(edits['paper'])
     clean['ink'] = [clean_ink(i) for i in edits.get('ink', [])]
     ids = [i['id'] for i in clean['ink']]
     if len(set(ids)) != len(ids) or any(not valid_id(k) for k in ids):
@@ -48,6 +52,14 @@ def clean_edits(edits):
     if save is not None:
         clean['save'] = save
     return clean
+
+
+def clean_paper(paper):
+    """The drawing's background: a pattern and its spacing in canvas units. Viewers that predate it never send it."""
+    kind, spacing = paper['kind'], float(paper['spacing'])
+    if kind not in PAPER_KINDS or not math.isfinite(spacing):
+        raise ValueError
+    return dict(kind=kind, spacing=min(PAPER_SPACING[1], max(PAPER_SPACING[0], spacing)))
 
 
 def valid_id(key):
@@ -97,6 +109,9 @@ def merge_edits(base, mine, theirs):
     for kind in ('hidden', 'hiddenImages'):
         b, m, t = set(base.get(kind, [])), set(mine.get(kind, [])), set(theirs.get(kind, []))
         out[kind] = sorted((t | (m - b)) - (b - m))
+    paper = mine.get('paper') if mine.get('paper') != base.get('paper') else theirs.get('paper')
+    if paper is not None:
+        out['paper'] = paper
 
     before, after, merged = ({i['id']: i for i in state.get('ink', [])} for state in (base, mine, theirs))
     for key in before.keys() - after.keys():
@@ -167,6 +182,12 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 ink=ink,
             )
         mine = keep_pressure(mine, current)
+        # The paper is a setting of the drawing, not an edit: a save without it, from an older viewer or a reset,
+        # keeps what's stored.
+        # The sender hasn't seen that paper, so the reply asks it to catch up, as after a merge.
+        carried = 'paper' not in mine and 'paper' in current
+        if carried:
+            mine = dict(mine, paper=current['paper'])
         os.makedirs(history, exist_ok=True)
         if not os.path.exists(f'{history}/{rev}.json'):
             write_json(f'{history}/{rev}.json', current)
@@ -184,7 +205,7 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 raise Conflict('expired')
             result = merge_edits(base, mine, current)
         rev += 1
-        merged = result != mine
+        merged = result != mine or carried
         if merged:
             write_json(f'{history}/{rev}.local.json', mine)
         write_json(f'{history}/{rev}.json', result)

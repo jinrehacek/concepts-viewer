@@ -1,4 +1,5 @@
 // Shapes of the JSON the server sends and stores. See exporter.py and edits.py.
+import type { PaperSetting } from '../bridge.js';
 
 // An affine transform [a, b, c, d, e, f], or a bare [x, y] move when stored.
 export type Matrix = number[];
@@ -20,6 +21,8 @@ export interface ManifestImage {
   quad: number[][];
   uv: number[];
   t: number;
+  // The PDF page, counted from 0, of a page placed in the viewer.
+  page?: number;
 }
 
 export interface Manifest {
@@ -32,6 +35,8 @@ export interface Manifest {
   t0: number;
   fingerprint: string;
   generation?: string;
+  // A drawing started in the viewer, with no uploaded file. Only these take PDF pages.
+  blank?: boolean;
   stats: { skipped: number; pdfMissing?: number; hiddenLayers?: number };
 }
 
@@ -51,6 +56,9 @@ export interface InkRecord {
   [extra: string]: unknown;
 }
 
+// The background pattern, saved with the edits. The React UI sets it, so the type lives in bridge.ts.
+export type { PaperSetting as Paper } from '../bridge.js';
+
 // Fields are missing from a note nobody has edited yet.
 export interface Edits {
   rev?: number;
@@ -63,6 +71,7 @@ export interface Edits {
   layers?: Record<string, string>;
   assignments?: Record<string, string>;
   widths?: Record<string, number>;
+  paper?: PaperSetting;
 }
 
 export interface Profile {
