@@ -184,3 +184,47 @@ test('merge: a stroke whose fields come in another order is unchanged', () => {
   assert.deepEqual(mergeEdits({ ink: [saved] }, { ink: [rebuilt] }, theirs).ink, theirs.ink);
   assert.deepEqual(mergeEdits({ ink: [saved] }, { ink: [rebuilt] }, { ink: [] }).ink, []);
 });
+
+test('a reset waits for earlier work, and is refused while that work cannot go out', async () => {
+  const sent = [];
+  let up = false;
+  const { queue, kept } = queueWith(async (body, rev, _continuation, id) => {
+    sent.push([body, id]);
+    if (!up) throw offline();
+    return { rev: rev + 1, merged: false };
+  });
+  queue.schedule();
+  await queue.flush();
+  assert.equal(await queue.reset(), false);
+  assert.deepEqual(sent, [
+    ['edit 1', 'id1'],
+    ['edit 1', 'id1'],
+  ]);
+  assert.equal(kept.at(-1).attempt.body, 'edit 1', 'no reset is kept behind the unanswered save');
+  up = true;
+  assert.equal(await queue.reset(), true);
+  assert.deepEqual(sent.slice(2), [
+    ['edit 1', 'id1'],
+    [{}, 'id2'],
+  ]);
+});
+
+test('a reset that went out unanswered is kept and resent like any save', async () => {
+  const sent = [];
+  let up = false;
+  const { queue, kept } = queueWith(async (body, rev, _continuation, id) => {
+    sent.push([body, id]);
+    if (!up) throw offline();
+    return { rev: rev + 1, merged: false };
+  });
+  assert.equal(await queue.reset(), true, 'it may have landed, so the page reloads to show it');
+  assert.deepEqual(kept.at(-1).attempt, { id: 'id1', body: {}, revision: 0, continuation: false });
+  up = true;
+  queue.schedule();
+  assert.equal(await queue.flush(), true);
+  assert.deepEqual(sent, [
+    [{}, 'id1'],
+    [{}, 'id1'],
+    ['edit 1', 'id2'],
+  ]);
+});

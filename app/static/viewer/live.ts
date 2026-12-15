@@ -205,10 +205,13 @@ export function startLive() {
   addEventListener('pageshow', event => {
     if (event.persisted) connect();
   });
+  // A socket still connecting or closing from the offline stretch would wait out the long backoff. Replace it.
   addEventListener('online', () => {
-    if (socket?.readyState !== WebSocket.CLOSED) return;
-    clearTimeout(reconnect);
     retry = 500;
+    if (!socket || socket.readyState === WebSocket.OPEN) return;
+    clearTimeout(reconnect);
+    const stale = socket;
     connect();
+    stale.close();
   });
 }

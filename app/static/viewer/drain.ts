@@ -14,19 +14,24 @@ export class SaveError extends Error {
 }
 const offline = () => new SaveError('offline', true);
 
-// The save id travels in the body: older servers ignore it, and no header has to be added to each server.
-const withId = (body: string, id: string) => `{"save":"${id}"${body === '{}' ? '' : ','}${body.slice(1)}`;
+// The save id travels in the body: older servers ignore it, and no header has to be added to each server. A reset
+// is {}, which those servers recognize only while it is empty. With the id it says "layers":{}, which they also
+// take as a reset.
+const withId = (body: string, id: string) => `{"save":"${id}",${body === '{}' ? '"layers":{}}' : body.slice(1)}`;
 
 // A save that hangs longer than this is given up and sent again, with the same id. Until then it holds up the rest.
 const SEND_LIMIT = 60000;
+// The same for reading the server's edits. Until a drain gives up, the records it holds stay locked.
+const READ_LIMIT = 15000;
+const within = (limit: number, signal?: AbortSignal) =>
+  signal ? AbortSignal.any([signal, AbortSignal.timeout(limit)]) : AbortSignal.timeout(limit);
 
 export async function putEdits(note: string, generation: string, attempt: Attempt, signal?: AbortSignal) {
-  const limit = AbortSignal.timeout(SEND_LIMIT);
   let response: Response;
   try {
     response = await fetch(`/api/notes/${note}/edits`, {
       method: 'PUT',
-      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+      signal: within(SEND_LIMIT, signal),
       headers: {
         'X-Concepts-Action': '1',
         'Content-Type': 'application/json',
@@ -52,7 +57,8 @@ export async function putEdits(note: string, generation: string, attempt: Attemp
 export async function fetchEdits(note: string, generation: string, signal?: AbortSignal) {
   let response: Response;
   try {
-    response = await fetch(`/n/${note}/edits.json`, { cache: 'no-store', signal });
+    // The limit covers reading the body too.
+    response = await fetch(`/n/${note}/edits.json`, { cache: 'no-store', signal: within(READ_LIMIT, signal) });
   } catch {
     throw offline();
   }

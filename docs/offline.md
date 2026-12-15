@@ -82,7 +82,8 @@ page then won't go back to the list while edits are unsaved, and saving continue
 ## Limitations
 
 - Only notes opened online on this device are available offline. Opening another note offline shows a message.
-- Uploading, renaming, deleting, folders and reordering need a connection. *Put everything back as uploaded* needs one too.
+- Uploading, renaming, deleting, folders and reordering need a connection. *Put everything back as uploaded* needs earlier
+  edits to have reached the server. Once sent, the reset is kept and resent like any save.
 - Edits made in the last 350 ms before the browser process is killed can be lost. Closing a tab or hiding the page
   stores them first.
 - When several tabs closed offline, reopening the note offline shows the newest tab's edits. The others are sent,

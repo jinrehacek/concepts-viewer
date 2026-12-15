@@ -63,6 +63,17 @@ class SaveIds(unittest.TestCase):
         self.save(with_id({}, 'reset'), 1)
         self.assertEqual(self.stored().get('layers'), {})
 
+    def test_reset_as_sent_clears_layers_without_the_id(self):
+        """The viewer sends a reset as {"save": id, "layers": {}}. A server without save ids keeps the id as an unknown
+        key, so the body is no longer empty: the empty layers still mark it as a reset."""
+        self.save(edits.clean_edits({'layers': {'a': 'Mine'}, 'assignments': {'1': 'a'}, 'ink': []}), 0)
+        self.save(edits.clean_edits({'unknown': 'reset', 'layers': {}}), 1)
+        self.assertEqual(self.stored().get('layers'), {})
+        self.assertEqual(self.stored().get('assignments'), {})
+        self.save(edits.clean_edits({'layers': {'a': 'Mine'}, 'ink': []}), 2)
+        self.save(edits.clean_edits({'unknown': 'reset'}), 3)
+        self.assertEqual(self.stored().get('layers'), {'a': 'Mine'}, 'the old body would keep the layers')
+
     def test_merged_result_is_remembered(self):
         self.save(ink('a'), 0)
         first = self.save(with_id(ink('b'), 'late'), 0)

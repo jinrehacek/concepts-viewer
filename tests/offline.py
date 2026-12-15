@@ -517,6 +517,26 @@ def drained_from_list(device, server):
     home.close()
 
 
+def list_read_hangs(device, server):
+    """The notes list sends a closed tab's stroke, then reading the server's edits back never returns. The drain gives
+    up on the read, so the record is not held forever."""
+    note = server.upload('ListRead')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    hang_read(device, 1)
+    home = device.page('/')
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the notes list to send the stroke', page=home)
+    wait_until(lambda: outbox(home) == [], 'the drain to give up on the read', seconds=30, page=home)
+    assert home.evaluate('window.__reads') == 1
+    home.close()
+
+
 def replaced_then_offline(device, server):
     """A note reopened online after its drawing was replaced keeps the new drawing's files for offline use, even when
     they arrive before its notes.json."""
@@ -658,6 +678,22 @@ def hanging_recovery(device, server):
     page.close()
 
 
+def hang_read(device, nth):
+    """In pages opened from now on, the nth read of edits.json that skips the worker never returns unless aborted.
+    A Playwright route that never answered didn't hold such a read: the page still opened after 5 seconds."""
+    device.context.add_init_script(
+        """(() => {
+      const fetch = window.fetch;
+      window.__reads = 0;
+      window.fetch = function (url, init) {
+        if (init?.cache !== 'no-store' || !String(url).endsWith('edits.json') || ++window.__reads !== NTH)
+          return fetch.apply(this, arguments);
+        return new Promise((_, fail) => init.signal?.addEventListener('abort', () => fail(init.signal.reason)));
+      };
+    })()""".replace('NTH', str(nth))
+    )
+
+
 def recovery_refetch_hangs(device, server):
     """A closed tab's stroke goes out on reopening, then the server stops answering before the page reads its edits
     back. The note still opens, with the stroke, from the copy the send refreshed."""
@@ -670,17 +706,8 @@ def recovery_refetch_hangs(device, server):
     wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
     page.close()
     device.offline(False)
-    # Reads that skip the worker: the first refreshes the copy after sending, the second, the page's own, never
-    # returns. A Playwright route that never answers didn't hold that one: the page still opened after 5 seconds.
-    device.context.add_init_script("""(() => {
-      const fetch = window.fetch;
-      window.__reads = 0;
-      window.fetch = function (url, init) {
-        if (init?.cache !== 'no-store' || !String(url).endsWith('edits.json') || ++window.__reads !== 2)
-          return fetch.apply(this, arguments);
-        return new Promise((_, fail) => init.signal?.addEventListener('abort', () => fail(init.signal.reason)));
-      };
-    })()""")
+    # The first read refreshes the copy after sending. The second, the page's own, never returns.
+    hang_read(device, 2)
     page = device.page(note)
     assert page.evaluate('window.__reads') == 2
     assert ink(page) == 1, 'the sent stroke is missing'
@@ -727,6 +754,36 @@ def late_edits_reply(device, server):
     page.close()
 
 
+def offline_reset(device, server):
+    """Putting everything back offline: refused while earlier edits wait, else kept, shown after the reload, and
+    sent on reconnecting."""
+    note = server.upload('Reset')
+    page = device.page(note)
+    controlled(page, note)
+    page.on('dialog', lambda dialog: dialog.accept())
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.click('#reset')
+    page.wait_for_function("() => document.getElementById('toast').textContent.includes('put everything back')")
+    assert kept_strokes(page) == [1], 'the refused reset replaced the kept stroke'
+    device.offline(False)
+    wait_until(
+        lambda: len(server.edits(note).get('ink', [])) == 1 and outbox(page) == [], 'the stroke saved', page=page
+    )
+    device.offline(True)
+    with page.expect_navigation():
+        page.click('#reset')
+    page.wait_for_selector('#c.ready')
+    assert ink(page) == 0, 'the reload shows the strokes the reset removes'
+    assert kept_strokes(page) == [0]
+    device.offline(False)
+    page.evaluate("dispatchEvent(new Event('online'))")
+    wait_until(lambda: server.edits(note).get('ink') == [] and outbox(page) == [], 'the reset sent', page=page)
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -759,6 +816,7 @@ def main():
         replaced_while_offline,
         storage_full,
         drained_from_list,
+        list_read_hangs,
         replaced_then_offline,
         hanging_network,
         fresh_after_idle,
@@ -768,6 +826,7 @@ def main():
         hanging_recovery,
         recovery_refetch_hangs,
         late_edits_reply,
+        offline_reset,
         deleted_note,
     ]
     only = set(sys.argv[1:])

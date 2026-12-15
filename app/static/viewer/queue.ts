@@ -111,11 +111,14 @@ export function createSaveQueue<T>({
     clearTimeout(timer);
     timer = setTimeout(flush, 350);
   }
+  /** Starts a reset, which needs the server: false while earlier work can't go out. Once sent, the reset is kept and
+   * resent like any save until the server answers, since it may have landed. True then, so the page can reload. */
   async function reset() {
     if (active && !(await active)) return false;
     if (attempt && !(await flush())) return false;
     resetting = pending = true;
-    return flush();
+    await flush();
+    return true;
   }
   return {
     schedule,
