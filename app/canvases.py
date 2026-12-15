@@ -102,29 +102,44 @@ def page_size(pg, index):
     return w * MM_PER_POINT, h * MM_PER_POINT
 
 
+def picture(pg, longest):
+    """The page as an RGB picture, longest pixels on its longest side. The PDFium objects are closed here, so none
+    outlives the lock to be finalised on another thread."""
+    bitmap = pg.render(scale=longest / max(pg.get_size()), fill_color=(255, 255, 255, 255))
+    try:
+        return bitmap.to_pil().convert('RGB')
+    finally:
+        bitmap.close()
+
+
 def inspect_pdf(path):
     """Each page's size, and a small picture of the first MAX_THUMBS pages to choose from."""
-    doc = open_pdf(path)
-    try:
-        pages = []
-        for i in range(len(doc)):
-            pg = doc[i]
-            w, h = page_size(pg, i)
-            row = dict(w=round(w, 2), h=round(h, 2))
-            if i < MAX_THUMBS:
+    # PDFium isn't thread-safe, even across documents. build_lock already serialises the exporter's use of it.
+    with build_lock:
+        doc = open_pdf(path)
+        try:
+            pages = []
+            for i in range(len(doc)):
+                pg = doc[i]
                 try:
-                    img = pg.render(scale=THUMB_PX / max(pg.get_size()), fill_color=(255, 255, 255, 255)).to_pil()
-                except pdfium.PdfiumError:
-                    img = Image.new('RGB', (2, 2), 'white')
-                out = io.BytesIO()
-                img.convert('RGB').save(out, 'JPEG', quality=70)
-                row['thumb'] = 'data:image/jpeg;base64,' + base64.b64encode(out.getvalue()).decode()
-            pages.append(row)
-        if not pages:
-            raise CanvasError('This PDF has no pages.')
-        return dict(pages=pages)
-    finally:
-        doc.close()
+                    w, h = page_size(pg, i)
+                    row = dict(w=round(w, 2), h=round(h, 2))
+                    if i < MAX_THUMBS:
+                        try:
+                            img = picture(pg, THUMB_PX)
+                        except pdfium.PdfiumError:
+                            img = Image.new('RGB', (2, 2), 'white')
+                        out = io.BytesIO()
+                        img.save(out, 'JPEG', quality=70)
+                        row['thumb'] = 'data:image/jpeg;base64,' + base64.b64encode(out.getvalue()).decode()
+                finally:
+                    pg.close()
+                pages.append(row)
+        finally:
+            doc.close()
+    if not pages:
+        raise CanvasError('This PDF has no pages.')
+    return dict(pages=pages)
 
 
 def parse_pages(text, count):
@@ -184,10 +199,13 @@ def placed_pixels(note, images):
     return used
 
 
-def render(pg, longest, out):
+def render(doc, index, longest, out):
     """Write the page as PNG or JPEG, whichever is smaller. Returns the file name."""
-    w, h = pg.get_size()
-    img = pg.render(scale=longest / max(w, h), fill_color=(255, 255, 255, 255)).to_pil().convert('RGB')
+    pg = doc[index]
+    try:
+        img = picture(pg, longest)
+    finally:
+        pg.close()
     png, jpg = io.BytesIO(), io.BytesIO()
     img.save(png, 'PNG', compress_level=6)
     img.save(jpg, 'JPEG', quality=90, subsampling=0)
@@ -211,6 +229,17 @@ def read_meta(note):
         raise CanvasError('This note doesn’t exist.') from None
 
 
+def sizes_of(doc, chosen):
+    out = []
+    for p in chosen:
+        pg = doc[p]
+        try:
+            out.append(page_size(pg, p))
+        finally:
+            pg.close()
+    return out
+
+
 def place_pdf(ident, path, pages, x, y, gap, direction='down'):
     """Render the chosen pages and add them to a blank drawing's images, after the ones it has.
     Edits refer to images by position, so existing images never move in the list."""
@@ -223,24 +252,28 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
     x = finite(x, -MAX_COORD, MAX_COORD, 'position')
     y = finite(y, -MAX_COORD, MAX_COORD, 'position')
     gap = finite(gap, 0, MAX_GAP, 'gap')
-    doc = open_pdf(path)
     work = tempfile.mkdtemp(dir=storage.TMP)
+    # One lock from the budget check to the commit: PDFium isn't thread-safe, and two placements on one drawing
+    # must not both spend the same page count and pixel budget.
     try:
-        chosen = parse_pages(pages, len(doc))
-        meta = read_meta(note)
-        check_room(meta, chosen)
-        sizes = [page_size(doc[p], p) for p in chosen]
-        longest = pixel_sizes(sizes, placed_pixels(note, meta['images']))
-        try:
-            names = [render(doc[p], px, work) for p, px in zip(chosen, longest, strict=True)]
-        except pdfium.PdfiumError:
-            raise CanvasError('A page of this PDF couldn’t be drawn.') from None
-        corners = layout(sizes, x, y, gap, direction)
         with build_lock:
-            meta = read_meta(note)
-            check_room(meta, chosen)  # again: another placement may have finished meanwhile
+            doc = open_pdf(path)
+            try:
+                chosen = parse_pages(pages, len(doc))
+                meta = read_meta(note)
+                check_room(meta, chosen)
+                sizes = sizes_of(doc, chosen)
+                longest = pixel_sizes(sizes, placed_pixels(note, meta['images']))
+                try:
+                    names = [render(doc, p, px, work) for p, px in zip(chosen, longest, strict=True)]
+                except pdfium.PdfiumError:
+                    raise CanvasError('A page of this PDF couldn’t be drawn.') from None
+            finally:
+                doc.close()
             added = []
-            for name, page, (w, h), (left, top) in zip(names, chosen, sizes, corners, strict=True):
+            for name, page, (w, h), (left, top) in zip(
+                names, chosen, sizes, layout(sizes, x, y, gap, direction), strict=True
+            ):
                 os.replace(f'{work}/{name}', f'{note}/images/{name}')
                 quad = [[left, top], [left + w, top], [left + w, top + h], [left, top + h]]
                 added.append(
@@ -257,14 +290,10 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
             if not any(layer['id'] == PDF_LAYER['id'] for layer in meta['layers']):
                 meta['layers'].append(dict(PDF_LAYER, start=meta['stats']['strokes'], count=0))
             meta['images'].extend(added)
-            xs = [p[0] for im in added for p in im['quad']]
-            ys = [p[1] for im in added for p in im['quad']]
-            b = meta['bounds']
-            meta['bounds'] = [min(b[0], *xs), min(b[1], *ys), max(b[2], *xs), max(b[3], *ys)]
+            # bounds stays the starting sheet. The viewer measures pages where they are now, moved or hidden.
             meta['stats']['images'] = len(meta['images'])
             meta['stats']['pdfPages'] = meta['stats'].get('pdfPages', 0) + len(added)
             write_json(f'{note}/notes.json', meta)
-        return dict(first=len(meta['images']) - len(added), images=added, bounds=meta['bounds'])
+        return dict(first=len(meta['images']) - len(added), images=added)
     finally:
-        doc.close()
         shutil.rmtree(work, ignore_errors=True)

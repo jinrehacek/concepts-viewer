@@ -10,6 +10,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -101,8 +102,8 @@ class PlacePdf(Storage):
         self.assertEqual(meta['images'], placed['images'])
         self.assertEqual(meta['layers'][-1]['id'], 'pdf')
         self.assertEqual(meta['stats']['images'], 2)
-        self.assertLessEqual(meta['bounds'][1], 20)
-        self.assertGreaterEqual(meta['bounds'][3], second['quad'][2][1])
+        # The viewer measures pages where they are now. The manifest keeps the starting sheet.
+        self.assertEqual(meta['bounds'], canvases.SHEET)
         # The rendered picture is page 2: its colour, with the marker in the top-left corner.
         with Image.open(self.root / 'NOTES' / ident / first['src']) as img:
             img = img.convert('RGB')
@@ -199,6 +200,16 @@ class PlacePdf(Storage):
             with self.assertRaises(canvases.CanvasError):
                 canvases.place_pdf(ident, self.pdf([A4, A4]), '0,1', 0, 0, 0)
 
+    def test_crossing_placements_share_the_cap(self):
+        ident = self.blank()
+        paths = [self.pdf([A4, A4]), self.pdf([A4, A4], rotations=[90])]
+        with patch.object(canvases, 'MAX_PAGES', 3), ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(canvases.place_pdf, ident, path, '0,1', 0, 0, 0) for path in paths]
+            outcomes = [job.exception() for job in jobs]
+        self.assertEqual(sorted(type(e).__name__ for e in outcomes), ['CanvasError', 'NoneType'])
+        self.assertEqual(len(self.meta(ident)['images']), 2)
+        self.assertEqual(len(os.listdir(self.root / 'NOTES' / ident / 'images')), 2)
+
     def test_pixels_stay_within_the_budget(self):
         sizes = [(210, 297)] * 40
         longest = canvases.pixel_sizes(sizes, 0)
@@ -252,12 +263,15 @@ class PaperSaves(Storage):
         grid = {'kind': 'square', 'spacing': 5.0}
         self.save({'paper': grid, 'layers': {}}, 0)
         stroke = dict(id='a', p=[0, 0, 5, 5], w=1, c=0)
-        self.save({'ink': [stroke], 'layers': {}}, 1)  # a viewer from before paper
+        _, merged = self.save({'ink': [stroke], 'layers': {}}, 1)  # a viewer that hasn't seen the paper
+        self.assertTrue(merged, 'the sender is told to catch up on the paper it lacks')
         self.assertEqual(self.stored()['paper'], grid)
-        self.save({}, 2)  # put everything back as uploaded: the paper stays
+        _, merged = self.save({'ink': [stroke], 'layers': {}, 'paper': grid}, 2)
+        self.assertFalse(merged)
+        self.save({}, 3)  # put everything back as uploaded: the paper stays
         self.assertEqual(self.stored()['paper'], grid)
         self.assertEqual(self.stored()['ink'], [])
-        self.save({'paper': {'kind': 'plain', 'spacing': 5}, 'layers': {}}, 3)
+        self.save({'paper': {'kind': 'plain', 'spacing': 5}, 'layers': {}}, 4)
         self.assertEqual(self.stored()['paper']['kind'], 'plain')
 
     def test_crossing_saves_merge_paper(self):

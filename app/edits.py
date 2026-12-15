@@ -163,7 +163,9 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
         mine = keep_pressure(mine, current)
         # The paper is a setting of the drawing, not an edit: a save without it, from an older viewer or a reset,
         # keeps what's stored.
-        if 'paper' not in mine and 'paper' in current:
+        # The sender hasn't seen that paper, so the reply asks it to catch up, as after a merge.
+        carried = 'paper' not in mine and 'paper' in current
+        if carried:
             mine = dict(mine, paper=current['paper'])
         history = f'{target}/history'
         os.makedirs(history, exist_ok=True)
@@ -183,7 +185,7 @@ def save_edits(target, mine, base_rev, drawing, continuation=False):
                 raise Conflict('expired')
             result = merge_edits(base, mine, current)
         rev += 1
-        merged = result != mine
+        merged = result != mine or carried
         if merged:
             write_json(f'{history}/{rev}.local.json', mine)
         write_json(f'{history}/{rev}.json', result)
