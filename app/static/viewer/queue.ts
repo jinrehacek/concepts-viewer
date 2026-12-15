@@ -34,7 +34,8 @@ interface SaveQueueOptions<T> {
   newId?: () => string;
   // Stores the work that isn't on the server yet, or forgets it when nothing is left. Must not throw.
   keep?: (state: Kept<T>) => unknown;
-  acked?: (attempt: Attempt<T>, result: { rev: number; merged: boolean }) => void;
+  // The queue forgets the answered save only once this settles. Must not throw.
+  acked?: (attempt: Attempt<T>, result: { rev: number; merged: boolean }) => unknown;
   // Milliseconds until a failed save is tried again, or null to wait for the next edit or flush().
   retry?: (error: Error, failures: number) => number | null;
   reload: () => void;
@@ -80,7 +81,7 @@ export function createSaveQueue<T>({
           continuation = result.merged;
           attempt = null;
           failures = 0;
-          acked(done, result);
+          await acked(done, result);
         }
         await keep(state(null));
         // An edit made while the record was cleared goes out in this drain too.

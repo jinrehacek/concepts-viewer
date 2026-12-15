@@ -9,6 +9,7 @@ can stop and restart it on the same port. Each scenario gets its own browser pro
 
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -784,6 +785,66 @@ def offline_reset(device, server):
     page.close()
 
 
+def recovery_read_hangs(device, server):
+    """Reopening sends a closed tab's stroke, then reading the server's edits for the copy never returns. The page
+    stops waiting after 4 seconds and opens with the stroke, from the copy the send refreshed."""
+    note = server.upload('CopyAfterHang')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    hang_read(device, 1)
+    # The live connection says nothing, so it can't bring the stroke either.
+    device.context.route_web_socket(re.compile(r'/live(\?|$)'), lambda ws: None)
+    page = device.page(note)
+    assert ink(page) == 1, 'the sent stroke is missing'
+    assert page.evaluate('window.__reads') == 1
+    assert outbox(page) == []
+    assert len(server.edits(note)['ink']) == 1
+    page.close()
+
+
+def late_old_binary(device, server):
+    """The old drawing's notes.bin is still downloading when another tab loads the drawing that replaced it. The copy
+    keeps the new notes.bin."""
+    note = server.upload('OldBin')
+    page = device.page(note)
+    controlled(page, note)
+    held = []
+
+    def hold(route):
+        if held:
+            return route.continue_()
+        held.append((route, route.fetch()))  # the old drawing's file
+
+    same = f"""async () => {{
+      const hash = async r => new Uint8Array(await crypto.subtle.digest('SHA-256', await r.arrayBuffer())).join();
+      const kept = await (await caches.open('{CACHE}')).match('{note}notes.bin');
+      return !!kept && (await hash(kept)) === (await hash(await fetch('{note}notes.bin', {{ cache: 'no-store' }})));
+    }}"""
+    device.context.route('**/notes.bin', hold)
+    try:
+        page.evaluate("() => { fetch('notes.bin'); }")
+        wait_until(lambda: held, 'the old download to start', page=page)
+        assert server.upload('OldBin', x=40) == note
+        with urllib.request.urlopen(server.url + note + 'notes.bin') as response:
+            assert response.read() != held[0][1].body(), 'the drawings must differ'
+        fresh = device.page(note)
+        wait_js(fresh, same, 'the new notes.bin in the copy')
+        route, response = held[0]
+        route.fulfill(response=response)
+        fresh.wait_for_timeout(1500)  # the worker stores the reply as soon as it arrives
+        assert fresh.evaluate(same), 'the old notes.bin replaced the new one'
+    finally:
+        device.context.unroute_all(behavior='ignoreErrors')
+    fresh.close()
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -827,6 +888,8 @@ def main():
         recovery_refetch_hangs,
         late_edits_reply,
         offline_reset,
+        recovery_read_hangs,
+        late_old_binary,
         deleted_note,
     ]
     only = set(sys.argv[1:])

@@ -168,15 +168,16 @@ const saves = createSaveQueue<string>({
     putEdits(manifest.id, generation, { id, body: bodyOf(body), revision, continuation }),
   newId,
   keep,
-  acked(attempt, result) {
+  async acked(attempt, result) {
     base = bodyOf(attempt.body);
-    if (!result.merged) cacheEdits(manifest.id, generation, base, result.rev);
     if (troubled) {
       toast('Back online. Your changes are saved.');
       // The server is back, so work closed tabs left for this note can go too.
       drainOrphans(manifest.id);
     }
     troubled = false;
+    // Before the record goes: until the copy has the save, the record is what shows it offline.
+    if (!result.merged) await cacheEdits(manifest.id, generation, base, result.rev);
   },
   retry: (error, failures) =>
     error instanceof SaveError && error.retry ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : null,

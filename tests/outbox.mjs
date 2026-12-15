@@ -228,3 +228,17 @@ test('a reset that went out unanswered is kept and resent like any save', async 
     ['edit 1', 'id2'],
   ]);
 });
+
+test('an answered save stays kept until acked settles', async () => {
+  let settle;
+  const { queue, kept } = queueWith(async (_body, rev) => ({ rev: rev + 1, merged: false }), {
+    acked: () => new Promise(resolve => (settle = resolve)),
+  });
+  queue.schedule();
+  const done = queue.flush();
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(kept.at(-1).attempt.id, 'id1', 'the record is still there while the copy is updated');
+  settle();
+  assert.equal(await done, true);
+  assert.equal(kept.at(-1).attempt, null);
+});

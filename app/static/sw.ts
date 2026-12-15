@@ -54,6 +54,9 @@ async function forget(cache: Cache, keep: (note: string) => boolean) {
 
 // When the request for a copy started. A new drawing's files can arrive before its notes.json does.
 const FETCHED = 'X-Concepts-Fetched';
+// On a note's notes.json: when the request for its drawing's first copy started. Older requests were for the drawing
+// it replaced, and their replies are not kept.
+const SINCE = 'X-Concepts-Since';
 const fetchedAt = (response: Response | undefined) => Number(response?.headers.get(FETCHED)) || 0;
 
 // Also in offline.ts, which writes the edits a save leaves. A reply to a request sent before that save can arrive
@@ -67,7 +70,9 @@ const revOf = async (response: Response | undefined) =>
       .catch(() => null)
   )?.rev || 0;
 
-async function keepNewest(cache: Cache, request: Request, response: Response, note: string) {
+async function keepNewest(cache: Cache, request: Request, reply: Response, note: string) {
+  // Read before taking the lock, so a slow download doesn't hold up the page's writes.
+  const response = new Response(await reply.arrayBuffer(), { headers: reply.headers });
   const write = async () => {
     const kept = await cache.match(request);
     const drawing = (r: Response) => r.headers.get('X-Concepts-Drawing');
@@ -103,20 +108,27 @@ async function store(cache: Cache, request: Request, response: Response, started
   }
   // A replaced drawing: never pair its new notes.json with the old notes.bin or edits. Files requested since this
   // notes.json went out are the new drawing's, so they stay, and so does the page, which is the same for any drawing.
-  if (note && path.endsWith('/notes.json')) {
-    const [before, after] = await Promise.all([
-      generationOf(await cache.match(request)),
-      generationOf(response.clone()),
-    ]);
-    if (before && after && before !== after)
-      for (const old of await cache.keys()) {
-        const oldPath = new URL(old.url).pathname;
-        if (oldPath.match(NOTE)?.[1] !== note || oldPath === `/n/${note}/`) continue;
-        if (fetchedAt(await cache.match(old)) < started) await cache.delete(old);
+  // Replies to requests sent earlier, still on their way, are the old drawing's too.
+  let since = 0;
+  if (note && path !== `/n/${note}/`) {
+    const manifest = await cache.match(`/n/${note}/notes.json`);
+    since = Number(manifest?.headers.get(SINCE)) || 0;
+    if (started < since) return;
+    if (path.endsWith('/notes.json')) {
+      const [before, after] = await Promise.all([generationOf(manifest), generationOf(response.clone())]);
+      if (before && after && before !== after) {
+        since = started;
+        for (const old of await cache.keys()) {
+          const oldPath = new URL(old.url).pathname;
+          if (oldPath.match(NOTE)?.[1] !== note || oldPath === `/n/${note}/`) continue;
+          if (fetchedAt(await cache.match(old)) < started) await cache.delete(old);
+        }
       }
+    }
   }
   const headers = new Headers(response.headers);
   headers.set(FETCHED, String(started));
+  if (path.endsWith('/notes.json')) headers.set(SINCE, String(since));
   const kept = new Response(response.body, { status: 200, statusText: response.statusText, headers });
   if (note && path.endsWith('/edits.json')) return keepNewest(cache, request, kept, note);
   await cache.put(request, kept);

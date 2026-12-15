@@ -76,11 +76,12 @@ export async function recover(
     stop.abort();
     await work;
   }
-  // After a hang, asking the server for its edits would hang too. The server can also stop answering just now, so
-  // this waits only for what is left of WAIT, and then takes the device's copy, which sending just updated.
-  if (sent && !late) {
-    const deadline = AbortSignal.timeout(Math.max(1000, started + WAIT - Date.now()));
-    const now: Edits | null = await refetch(deadline).catch(() => keptEdits(note, generation));
+  // Sending updated the device's copy. After a hang, asking the server for its edits would hang too. The server can
+  // also stop answering just now, so this waits only for what is left of WAIT, and then takes the copy.
+  if (sent) {
+    const deadline = () => AbortSignal.timeout(Math.max(1000, started + WAIT - Date.now()));
+    const read = late ? null : await refetch(deadline()).catch(() => null);
+    const now: Edits | null = read ?? (await keptEdits(note, generation));
     if (now && (now.rev || 0) >= (fresh.edits.rev || 0)) {
       fresh.edits = now;
       fresh.base = strip(now);
