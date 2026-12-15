@@ -21,7 +21,7 @@ The viewer listens on <http://127.0.0.1:8769/>, and notes go to `./data`. Compos
 `VIEWER_DATA` from the environment or a `.env` file to change either.
 
 There is no login. Anyone who can reach the port can read, edit, rename and delete every note. Publish it only
-on a private network, or behind a reverse proxy that does the authentication. The maintainer's instance is reachable
+on a private network, or behind a reverse proxy that does the authentication. The maintainer's test instance is reachable
 only over a Tailscale tailnet.
 
 The container runs as user 1000 with a read-only root filesystem, so the data folder must be writable by uid 1000.
@@ -82,10 +82,18 @@ Biome doesn't sort imports. Module order matters here, because the viewer's modu
 
 ## Maintainer's deployment
 
-The maintainer's instance runs on a host called `server` from `~/Serving/concepts-viewer`, published on the tailnet
-at <https://server.mole-tint.ts.net:8449/>. A second Compose project, `notes-viewer`, runs the same image.
-`./deploy.sh` builds the revision on GitHub `main` there, copies both data folders aside and restarts both services.
-The concepts-viewer data folder isn't in the host's backup config.
+The test instance runs on `server` from `~/Serving/concepts-viewer` at <https://server.mole-tint.ts.net:8449/>.
+The T3 Code **Deploy latest** button builds GitHub `main` for this instance only. Its data folder isn't in the
+host's backup config.
+
+Students use <https://notes.rehacek.me/>. Caddy handles HTTP Basic authentication for this production instance.
+The `notes` service in `~/server-config/compose.yaml` stores its drawings in `~/Serving/notes-viewer/data`.
+Its Caddy configuration lives in `~/server-config/Caddyfile`. Production omits `HOME_LINK`, so only the test
+instance links back to the server's index.
+
+`./deploy.sh` backs up both data folders and deploys GitHub `main` to **both instances**. For a manual rebuild
+of the production service alone, target `notes` explicitly. Running Compose without a service name can rebuild
+other services on the host.
 
 Tailscale Serve was set once, and persists:
 
@@ -100,7 +108,9 @@ Tailscale Serve was set once, and persists:
   The y axis points up. Pressure varies pen width gently (`PRESSURE_*`, 0.8–1.2× the stored width). Speed is ignored.
 - Images sit centred on the translation of their transform.
 - A placed PDF page is an image item whose resource is a `.pdf`: field 3 is the 0-based page number and field 4 the size.
-  Each page is rendered to a JPEG at upload with pypdfium2, sized to how large it sits on the canvas (800–2048 px).
+  Each page is rendered at upload with pypdfium2, at 4 px per canvas unit (800–4096 px on the longest side), so it
+  stays sharp when zoomed in. A note's pages share a 32-megapixel budget for phone GPUs. Line art is stored as PNG,
+  photos and scans as JPEG, whichever is smaller.
 - A stroke's stored width already includes any resizing. Don't scale it by the transform.
 - Brush field 4 is the smoothness setting. At 0 the app curves through point midpoints, which the viewer copies.
   Higher settings are approximated by `smooth()`, fitted to the user's straight underlines.
@@ -136,7 +146,12 @@ Edits are stored in `edits.json` beside the note, as a transform per stroke or i
 new ink. The note's data isn't rewritten and the Concepts file is never touched. Edits refer to stroke positions, so they
 carry over only when an upload has the same drawing data; a changed file clears them.
 
-Each note keeps the uploaded file as `source.concepts`. Bump `FORMAT` in `concepts.py` and stored notes rebuild on start.
+When two people edit a drawing, each save includes the revision it started from. The server combines their
+changes in `merge_edits` in `app/edits.py`. If both people move or recolour the same item, the later save wins.
+The viewer applies incoming changes in place when possible. The server rejects saves for a drawing that has
+since been replaced.
+
+Each imported note keeps the uploaded file as `source.concepts`. Bump `FORMAT` in `concepts.py` and stored notes rebuild on start.
 
 ## License
 
