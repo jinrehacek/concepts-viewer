@@ -1,0 +1,54 @@
+# Frontend
+
+The browser code lives in `app/static`. It has two parts, and each builds differently.
+
+- **The canvas viewer** is `viewer/*.ts`, with `home.ts`, `archive.ts` and `bridge.ts`. esbuild compiles each file to a `.js` file beside it, and the browser loads the files as separate ES modules. Nothing gets bundled. Module order is load order: `boot.ts` fetches the note and creates the WebGL context at the top level, and the modules after it set up the page as they load. `tests/browser.py` imports `/static/viewer/document.js` and `geometry.js` in the page to read live state, which only works because these files stay unbundled.
+- **The React UI** is `viewer-ui.tsx` and `ui/*.tsx`. esbuild bundles it with React, Radix and Lucide, minifies it and writes `viewer-ui.js`. Tailwind builds `viewer-ui.css` from `ui/tailwind.css`. The viewer page loads both after the canvas modules.
+
+git ignores every build output.
+
+## Commands
+
+    npm ci                  # React, Radix, Lucide, Tailwind, esbuild, TypeScript, Biome
+    npm run build           # modules, then bundle, then css
+    npm run watch           # all three steps rebuild on save; reload the page
+    npm run check           # Biome lint and format check, then strict tsc
+    node --test tests/queue.mjs tests/ink.mjs
+    npm run build && PYTHONPATH=app uv run python tests/browser.py
+
+`npm run modules`, `npm run bundle` and `npm run css` run each build step on its own.
+
+To format and lint staged files before each commit, install the hooks once per clone:
+
+    uvx lefthook@2.3.1 install
+
+The hooks run `ruff format`, `ruff check --fix` and `biome check --write` on staged files, then stage the fixes again. `lefthook run pre-commit` installs them too. Hooks live in the shared `.git/hooks`, so installing them from one worktree installs them for every checkout of the repository.
+
+## Rules for React code
+
+**React never imports the viewer.** A bundle that imports `viewer/*` gets its own copy of those modules. `boot.ts` would then fetch the note a second time and open a second WebGL context. The two sides meet only in `bridge.ts`, through window events and DOM attributes. The viewer loads `bridge.ts` as a module and the bundle gets an inlined copy, so it may hold names and stateless helpers, never state.
+
+**The viewer never imports React.** Canvas rendering and pointer handling stay plain TypeScript. To open React UI, a viewer module dispatches an event from `bridge.ts`. `openShortcuts()` is the example.
+
+**Modals mark themselves.** A React dialog sets the `data-ui-modal` attribute (`MODAL` in `bridge.ts`). While one is open, the viewer's keyboard handler ignores keys. Radix closes a dialog on Esc in a capture listener and calls `preventDefault()`, and the viewer skips events that were already handled, so Esc closes the dialog and leaves the note open.
+
+**viewer.css still wins.** Tailwind runs without preflight, so the old stylesheet still styles the page. Its rules aren't in a cascade layer, so they beat Tailwind's utilities. That includes element rules such as `button { all: unset }`, which also apply to React markup. Reuse the old classes where they fit: the shortcuts dialog's Close button is `className="text"`. viewer.css also sets the root font to 14px, which shrinks every rem-based Tailwind size. Give exact sizes in px, such as `gap-y-[6px]`. Take colours from the viewer's variables, such as `bg-(--surface)`, and dark paper works without extra code.
+
+**Sort imports only in React files.** Biome's import sorting covers `*.tsx` only. Sorting the viewer's imports would change its load order.
+
+## Static files
+
+The server serves `/static/<name>.js|css` and `/static/viewer/<name>.js`. A name may contain only lowercase letters and hyphens. The build therefore emits no hashed chunks and no source maps. A new entry point needs a name in that form, or a wider route on the server.
+
+The Docker image builds the frontend in its `web` stage, with `npm ci --ignore-scripts` and `npm run build`, and copies `app/static` into the runtime image. Node isn't in the runtime image.
+
+## CI
+
+`.github/workflows/test.yml` has these jobs:
+
+- `changes` skips the code jobs when a pull request touches only Markdown and `docs/`.
+- `lint` runs ruff.
+- `web` runs Biome, tsc, the build and `npm audit --audit-level=high`.
+- `test` runs the Python unit tests, the Node tests and the Playwright browser test.
+- `workflows` runs actionlint and zizmor on the workflow files.
+- `docker` builds the image, runs it read-only like `compose.yaml` and requests `/healthz`, `/` and each built static file.

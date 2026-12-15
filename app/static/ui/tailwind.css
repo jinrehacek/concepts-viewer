@@ -1,0 +1,7 @@
+/* Tailwind for the React UI, built to viewer-ui.css. There is no preflight: viewer.css still styles the page.
+   Its rules are unlayered, so they win over these utilities, and its element rules (button, svg.i) style React markup too.
+   It also sets the root font to 14px, which shrinks every rem-based utility: give exact sizes in px. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "../viewer-ui.tsx";
+@source "./";

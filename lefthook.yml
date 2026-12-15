@@ -1,0 +1,17 @@
+# Formats and fixes staged files before each commit, then re-stages the fixes.
+# Install once per clone: uvx lefthook@2.3.1 install
+pre-commit:
+  parallel: false
+  commands:
+    ruff-format:
+      glob: "*.py"
+      run: uv run --no-sync ruff format {staged_files}
+      stage_fixed: true
+    ruff-check:
+      glob: "*.py"
+      run: uv run --no-sync ruff check --fix {staged_files}
+      stage_fixed: true
+    biome:
+      glob: "*.{ts,tsx,mjs}"
+      run: npx --no-install biome check --write --no-errors-on-unmatched {staged_files}
+      stage_fixed: true

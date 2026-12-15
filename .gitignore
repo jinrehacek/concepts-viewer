@@ -4,3 +4,5 @@ __pycache__/
 node_modules/
 # Compiled from the .ts sources by npm run build
 app/static/**/*.js
+# Built from app/static/ui/tailwind.css by npm run build
+app/static/viewer-ui.css
