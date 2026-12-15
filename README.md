@@ -59,6 +59,11 @@ leaves either the old file or the new one.
 Only one server process may use a data folder. Live drawing rooms and the locks that order saves are kept in the
 server's memory, and the server holds `.server.lock` in the data folder to refuse a second process.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, test drawings and pull requests.
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
 ## Develop
 
 The server is Python 3.13, managed with uv. The browser code is strict TypeScript in `app/static`, with a few React
@@ -76,6 +81,7 @@ Before pushing, run what CI runs:
     PYTHONPATH=app uv run python -m unittest discover -s tests
     node --test tests/queue.mjs tests/ink.mjs tests/outbox.mjs
     npm run build && PYTHONPATH=app uv run python tests/browser.py
+    PYTHONPATH=app uv run python tests/browser_canvases.py
     PYTHONPATH=app uv run python tests/offline.py
 
 Biome doesn't sort imports. Module order matters here, because the viewer's modules set up the page as they load.
@@ -155,4 +161,6 @@ Each imported note keeps the uploaded file as `source.concepts`. Bump `FORMAT` i
 
 ## License
 
-There is no license yet, so the code isn't open source. Choosing one is still an open decision.
+Concepts Viewer is licensed under the [GNU General Public License, version 3 only](LICENSE).
+The stroke smoothing code adapts [perfect-freehand](https://github.com/steveruizok/perfect-freehand).
+Its [MIT notice](app/static/viewer/ink.ts) also ships in the compiled JavaScript.

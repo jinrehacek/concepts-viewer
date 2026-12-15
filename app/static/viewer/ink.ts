@@ -1,6 +1,6 @@
 // Streamlining adapted from perfect-freehand 1.x (MIT).
 // https://github.com/steveruizok/perfect-freehand
-/*
+/*!
 MIT License
 
 Copyright (c) 2021 Stephen Ruiz Ltd
