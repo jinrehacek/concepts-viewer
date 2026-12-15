@@ -18,6 +18,8 @@ export interface PaperSetting {
 export const OPEN_PAPER = 'viewer:paper-open';
 /** UI → viewer: show and save this paper. */
 export const SET_PAPER = 'viewer:paper';
+/** Viewer → UI: another tab changed the paper. The detail is the new setting. */
+export const PAPER_CHANGED = 'viewer:paper-changed';
 /** Where placed pages go: the note, and the box of what is drawn so far. Empty means nothing is drawn yet. */
 export interface PdfTarget {
   note: string;

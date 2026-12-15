@@ -254,10 +254,19 @@ def other_tab_follows(browser, url, note, api):
         page.goto(note)
         opened(page)
     b.evaluate('window.originalViewer = window.__viewer')
+    # B's paper dialog is open while A changes the paper. It follows, so B's next change starts from A's.
+    open_menu_row(b, '#mPaper')
+    dialog = b.get_by_role('dialog', name='Paper')
+    dialog.wait_for()
     choose_paper(a, 'Squared', 8)
     b.wait_for_function("() => window.__viewer.edits().paper?.kind === 'square'")
     assert b.evaluate('window.originalViewer === window.__viewer')
-    seen = lines_at(b, 8, 4)
+    assert dialog.get_by_role('radio', name='Squared').get_attribute('aria-checked') == 'true'
+    with b.expect_response(lambda r: r.request.method == 'PUT'):
+        set_slider(b, '[role=dialog] input[type=range]', 12)
+    assert edits(api, note)['paper'] == {'kind': 'square', 'spacing': 12}
+    dialog.get_by_role('button', name='Close').click()
+    seen = lines_at(b, 12, 4)
     assert seen['between'] - seen['vertical'] > 30, seen
     context.close()
 

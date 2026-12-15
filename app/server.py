@@ -192,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', ''))
         except ValueError:
             return self.json(411, dict(error='Size is missing.'))
+        if size < 0:
+            return self.json(411, dict(error='Size is missing.'))
         if size > limit:
             return self.json(413, dict(error=too_big))
         body = self.rfile.read(size)
@@ -217,6 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get('Content-Length', ''))
         except ValueError:
+            return self.json(411, dict(error='Size is missing.'))
+        if size < 0:
             return self.json(411, dict(error='Size is missing.'))
         if size > MAX_PDF:
             return self.json(413, dict(error=f'That PDF is over the {MAX_PDF // 2**20} MB limit.'))

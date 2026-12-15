@@ -1,5 +1,6 @@
 """Blank drawings, placed PDF pages and paper settings, without a browser."""
 
+import http.client
 import json
 import os
 import socket
@@ -68,6 +69,11 @@ class Blank(Storage):
         with self.assertRaises(canvases.CanvasError):
             canvases.create_blank('   ')
 
+    def test_uploads_never_replace_a_blank_drawing(self):
+        made = canvases.create_blank('Test')
+        # Even a file whose identifier and name match the drawing gets an id of its own.
+        self.assertNotEqual(storage.pick_id(made['id'], 'Test'), made['id'])
+
     def test_upgrade_leaves_blank_drawings_alone(self):
         ident = self.blank()
         before = self.meta(ident)
@@ -124,6 +130,11 @@ class PlacePdf(Storage):
             img = img.convert('RGB')
             self.assertLess(sum(img.getpixel((img.width - 3, 2))), 60)
             self.assertGreater(sum(img.getpixel((2, 2))), 150)
+
+    def test_gap_reaches_twice_the_largest_page(self):
+        ident = self.blank()
+        placed = canvases.place_pdf(ident, self.pdf([A4, A4]), '0,1', 0, 0, 10160)
+        self.assertAlmostEqual(placed['images'][1]['quad'][0][1], 297 + 10160, places=0)
 
     def test_side_by_side(self):
         ident = self.blank()
@@ -338,6 +349,15 @@ class Http(unittest.TestCase):
     def test_refusals(self):
         status, made = self.call('POST', '/api/notes/blank', json.dumps({'title': 'X'}).encode())
         pdf = f'/api/notes/{made["id"]}/pdf?pages=0'
+        for path in ('/api/notes/blank', pdf):
+            with self.subTest(path=path, length=-1):
+                connection = http.client.HTTPConnection(self.base.removeprefix('http://'), timeout=10)
+                connection.putrequest('POST', path)
+                connection.putheader('X-Concepts-Action', '1')
+                connection.putheader('Content-Length', '-1')
+                connection.endheaders()
+                self.assertEqual(connection.getresponse().status, 411)
+                connection.close()
         self.assertEqual(self.call('POST', '/api/notes/blank', b'{}', {'X-Concepts-Action': '0'})[0], 403)
         self.assertEqual(self.call('POST', '/api/notes/blank', b'{"title": " "}')[0], 400)
         self.assertEqual(self.call('POST', '/api/notes/blank', b'[1]')[0], 400)

@@ -128,6 +128,8 @@ def stored_source(ident):
     """The file name a note was uploaded from. Notes from before this was recorded fall back to an unrenamed title."""
     with open(f'{NOTES}/{ident}/notes.json') as f:
         m = json.load(f)
+    if m.get('blank'):
+        return None  # a drawing started in the viewer never matches an upload
     return m.get('source') or (None if m.get('renamed') else m['title'])
 
 

@@ -49,6 +49,10 @@ export function PdfDialog() {
 
   const inspect = async (picked: File | undefined) => {
     if (!picked || !target) return;
+    // A new choice replaces the old one, even if it turns out unreadable.
+    setFile(null);
+    setPages([]);
+    setChosen(new Set());
     setError('');
     if (picked.size > MAX_BYTES) return setError('That PDF is over the 256 MB limit.');
     setBusy('Reading the PDF…');
@@ -109,7 +113,10 @@ export function PdfDialog() {
         type="file"
         accept="application/pdf,.pdf"
         hidden
-        onChange={event => inspect(event.target.files?.[0])}
+        onChange={event => {
+          inspect(event.target.files?.[0]);
+          event.target.value = ''; // so choosing the same file again still counts
+        }}
       />
       <div className="mb-[12px] flex items-center gap-[8px]">
         <button type="button" className="text" disabled={!!busy} onClick={() => picker.current?.click()}>

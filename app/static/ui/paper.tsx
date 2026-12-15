@@ -1,6 +1,6 @@
 import { Grid3x3 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { OPEN_PAPER, type PaperSetting, SET_PAPER, send } from '../bridge';
+import { OPEN_PAPER, PAPER_CHANGED, type PaperSetting, SET_PAPER, send } from '../bridge';
 import { Choice, Sheet, Slider } from './dialog';
 
 const kinds: [PaperSetting['kind'], string][] = [
@@ -20,8 +20,13 @@ export function PaperDialog() {
       setPaper((event as CustomEvent<PaperSetting>).detail);
       setOpen(true);
     };
+    const follow = (event: Event) => setPaper((event as CustomEvent<PaperSetting>).detail);
     addEventListener(OPEN_PAPER, show);
-    return () => removeEventListener(OPEN_PAPER, show);
+    addEventListener(PAPER_CHANGED, follow);
+    return () => {
+      removeEventListener(OPEN_PAPER, show);
+      removeEventListener(PAPER_CHANGED, follow);
+    };
   }, []);
   const change = (next: PaperSetting) => {
     setPaper(next);

@@ -1,4 +1,5 @@
 import { edits, gl, view } from './boot.js';
+import { PAPER_CHANGED, type PaperSetting, send } from '../bridge.js';
 import { emptyVao, program } from './renderer.js';
 import type { Paper } from './types.js';
 
@@ -8,6 +9,12 @@ export const PAPER_KINDS = ['plain', 'dotted', 'square', 'ruled'] as const;
 export const DEFAULT_SPACING = 5;
 // A stored setting is the drawing's. Without one the paper is plain and nothing is sent with the edits.
 export const paper: { current: Paper | null } = { current: edits.paper ? { ...edits.paper } : null };
+/** Take another tab's paper, and tell an open paper dialog so its next change starts from it. */
+export function adoptPaper(next: PaperSetting) {
+  if (paper.current?.kind === next.kind && paper.current.spacing === next.spacing) return;
+  paper.current = { ...next };
+  send(PAPER_CHANGED, paper.current);
+}
 const KIND = { plain: 0, dotted: 1, square: 2, ruled: 3 };
 
 const prog = program(
@@ -33,7 +40,8 @@ const U = Object.fromEntries(
   ['uOff', 'uS', 'uH', 'uW', 'uKind', 'uAlpha', 'uCol'].map(n => [n, gl.getUniformLocation(prog, n)]),
 );
 
-// Below FADE_FROM..FADE_TO device pixels apart, the pattern fades out instead of turning into moiré.
+// Lines are one CSS pixel wide, so density is judged in CSS pixels: closer than FADE_TO the pattern fades, and by
+// FADE_FROM it's gone, instead of turning into moiré.
 const FADE_FROM = 5,
   FADE_TO = 12;
 const smooth = (a: number, b: number, x: number) => {

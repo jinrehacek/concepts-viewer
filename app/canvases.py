@@ -35,10 +35,10 @@ PAGE_BUDGET_PX = 32_000_000
 MAX_PAGES = 120
 THUMB_PX = 160
 MAX_THUMBS = 300
-MAX_GAP = 5000.0
 MAX_COORD = 1e7
 # Pages outside these sizes, in points, or longer than MAX_ASPECT times their width, can't be drawn sensibly.
 PAGE_POINTS = (1.0, 14400.0)
+MAX_GAP = 2 * PAGE_POINTS[1] * MM_PER_POINT  # the dialog offers up to twice the largest page
 MAX_ASPECT = 50
 
 
