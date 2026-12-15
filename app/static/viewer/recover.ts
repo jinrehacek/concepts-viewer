@@ -59,9 +59,10 @@ export async function recover(
       } catch (error) {
         const kind = error instanceof SaveError ? error : new SaveError('offline', true);
         if (kind.message === 'storage') {
-          // Sent, but the copy couldn't take it. The record stays for a later drain, and the page reads the server.
+          // Sent, but the copy couldn't take it. The page reads the server's edits, and the record stays for a later
+          // drain. It shows the saves if that read fails.
           sent++;
-          release();
+          left.push(item);
           continue;
         }
         if (kind.retry) {

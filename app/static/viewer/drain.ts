@@ -119,23 +119,28 @@ export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
 // can't be written, for example because storage is full: that throws a 'storage' error, which says nothing about
 // the server. A deleted or replaced drawing has no copy to bring up to date.
 async function refreshCopy(record: OutboxRecord, signal?: AbortSignal) {
-  let copied: boolean;
+  let now: Awaited<ReturnType<typeof fetchEdits>>;
   try {
-    const { rev, state } = await fetchEdits(record.note, record.generation, signal);
-    copied = await cacheEdits(record.note, record.generation, JSON.stringify(state), rev);
+    now = await fetchEdits(record.note, record.generation, signal);
   } catch (error) {
     if (error instanceof SaveError && !error.retry) return;
-    if (record.continuation) throw error;
-    copied = await cacheEdits(record.note, record.generation, record.base, record.rev);
+    // When the record's state can't go into the copy either, the record stays, and the error still says the server
+    // is away: then only the record shows its saves.
+    if (record.continuation || !(await cacheEdits(record.note, record.generation, record.base, record.rev)))
+      throw error;
+    return;
   }
-  if (!copied) throw new SaveError('storage', true);
+  if (!(await cacheEdits(record.note, record.generation, JSON.stringify(now.state), now.rev)))
+    throw new SaveError('storage', true);
 }
 
 /** Sends the records of closed tabs. Stops at the first sign of being offline. Records the server refuses for
- * good stay on the device, except for deleted notes. `retry` says whether some may go out later. */
+ * good stay on the device, except for deleted notes. `retry` says whether some may go out later, or are waiting
+ * for room for the copy. */
 export async function drainOrphans(note?: string) {
   let sent = 0,
-    reachable = true;
+    reachable = true,
+    uncopied = false;
   const claimed: Awaited<ReturnType<typeof claimOrphans>> = await claimOrphans(note).catch(() => []);
   for (const { record, release } of claimed) {
     try {
@@ -145,12 +150,12 @@ export async function drainOrphans(note?: string) {
       }
     } catch (error) {
       if (error instanceof SaveError && error.message === 'gone') await deleteRecord(record.key).catch(() => {});
-      // The server has the record's saves. The next drain tries the copy again, and the other records go out now.
-      else if (error instanceof SaveError && error.message === 'storage') sent++;
+      // The server has the record's saves. The other records go out now, and a later drain tries the copy again.
+      else if (error instanceof SaveError && error.message === 'storage') uncopied = true;
       else if (!(error instanceof SaveError) || error.retry) reachable = false;
     } finally {
       release();
     }
   }
-  return { sent, retry: !reachable };
+  return { sent, retry: !reachable || uncopied };
 }

@@ -200,6 +200,7 @@ const saves = createSaveQueue<string>({
   // An expired save isn't refused when it was kept: the reload that report() starts merges it on this device and
   // sends it. One the device couldn't keep would be lost by that reload, so report() doesn't start it.
   refused: error => error instanceof SaveError && !error.retry && (error.message !== 'expired' || unkept),
+  kept: () => !unkept,
   reload: () => refresh(),
   report(error) {
     const kind = error.message;

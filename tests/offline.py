@@ -1060,11 +1060,13 @@ def expired_reset(device, server):
 
 def copy_full_drain(device, server):
     """The notes list sends two closed tabs' records while the copy can't be written. The first was already answered
-    and only waits for its copy. That doesn't hold up the second, which still has a stroke to send."""
+    and only waits for its copy. That doesn't hold up the second, which still has a stroke to send. Once there is
+    room, the notes list tries the copies again."""
     full = """() => {
       const put = Cache.prototype.put;
+      window.full = true;
       Cache.prototype.put = function (...args) {
-        if (!String(args[0]).endsWith('edits.json')) return put.apply(this, args);
+        if (!window.full || !String(args[0]).endsWith('edits.json')) return put.apply(this, args);
         return Promise.reject(new DOMException('Quota exceeded', 'QuotaExceededError'));
       };
     }"""
@@ -1092,7 +1094,37 @@ def copy_full_drain(device, server):
     emptied = lambda: all(r['attempt'] is None and r['draft'] is None for r in outbox(home))  # noqa: E731
     wait_until(emptied, 'both records waiting for the copy', page=home)
     assert len(outbox(home)) == 2
+    home.evaluate('window.full = false')
+    wait_until(lambda: outbox(home) == [], 'the copies written once there is room', seconds=20, page=home)
     home.close()
+
+
+def copy_full_offline(device, server):
+    """A tab's save is answered while the copy can't be written, and the copy still can't be written when the note
+    reopens offline. The note opens with the record of the save."""
+    note = server.upload('CopyFullOffline')
+    page = device.page(note)
+    controlled(page, note)
+    device.context.add_init_script("""(() => {
+      const put = Cache.prototype.put;
+      Cache.prototype.put = function (...args) {
+        if (!String(args[0]).endsWith('edits.json')) return put.apply(this, args);
+        return Promise.reject(new DOMException('Quota exceeded', 'QuotaExceededError'));
+      };
+    })()""")
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    edit(page)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the save', page=page)
+    wait_until(lambda: kept_strokes(page) == [1], 'a record of the saved stroke', page=page)
+    page.close()
+    device.offline(True)
+    page = device.page(note)
+    assert ink(page) == 1, 'the saved stroke is missing offline'
+    assert kept_strokes(page) == [1]
+    device.offline(False)
+    page.close()
 
 
 def unkept_expired_reset(device, server):
@@ -1183,6 +1215,7 @@ def main():
         merged_then_moved_on,
         expired_reset,
         copy_full_drain,
+        copy_full_offline,
         unkept_expired_reset,
         deleted_note,
     ]

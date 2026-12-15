@@ -256,6 +256,18 @@ test('a reset the server refuses is dropped', async () => {
   assert.equal(queue.busy, false);
 });
 
+test('a reset that did not go out and could not be stored is dropped', async () => {
+  const { queue, kept } = queueWith(
+    async () => {
+      throw offline();
+    },
+    { kept: () => false },
+  );
+  assert.equal(await queue.reset(), 'unkept', 'a reload would lose it');
+  assert.deepEqual(kept.at(-1), { attempt: null, draft: null, revision: 0, continuation: false });
+  assert.equal(queue.busy, false);
+});
+
 test('a save is resent with its id when acked throws', async () => {
   const sent = [];
   let copied = false;

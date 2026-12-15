@@ -41,6 +41,8 @@ interface SaveQueueOptions<T> {
   retry?: (error: Error, failures: number) => number | null;
   // Whether the server refused a save outright, so it can't have landed.
   refused?: (error: Error) => boolean;
+  // Whether the last keep() stored the work. A reset that hasn't gone out is dropped when it wasn't stored.
+  kept?: () => boolean;
   reload: () => void;
   report: (error: Error) => void;
 }
@@ -58,6 +60,7 @@ export function createSaveQueue<T>({
   acked = () => {},
   retry = () => null,
   refused = () => false,
+  kept = () => true,
   reload,
   report,
 }: SaveQueueOptions<T>) {
@@ -119,15 +122,18 @@ export function createSaveQueue<T>({
   }
   /** Starts a reset, which needs the server. 'waiting' while earlier work can't go out. Once sent, the reset is kept
    * and resent like any save until the server answers, since it may have landed: 'sent', and the page can reload.
-   * 'refused' when the server turns it down, which report() has shown. It is dropped then. */
-  async function reset(): Promise<'sent' | 'waiting' | 'refused'> {
+   * It is dropped instead when the server turns it down, which report() has shown: 'refused'. Or when it didn't go
+   * out and the device couldn't store it, so a reload would lose it: 'unkept'. */
+  async function reset(): Promise<'sent' | 'waiting' | 'refused' | 'unkept'> {
     if (active && !(await active)) return 'waiting';
     if (attempt && !(await flush())) return 'waiting';
     resetting = pending = true;
-    if ((await flush()) || !lastError || !refused(lastError) || active) return 'sent';
+    if ((await flush()) || !lastError || active) return 'sent';
+    const outcome = refused(lastError) ? 'refused' : kept() ? 'sent' : 'unkept';
+    if (outcome === 'sent') return outcome;
     attempt = null;
     await (pending ? keepDraft() : keep(state(null)));
-    return 'refused';
+    return outcome;
   }
   return {
     schedule,

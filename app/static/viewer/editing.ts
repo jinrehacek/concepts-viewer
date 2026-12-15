@@ -598,6 +598,8 @@ $('reset').onclick = async () => {
   if (outcome === 'sent') location.reload();
   else if (outcome === 'waiting')
     toast('Couldn’t put everything back: earlier changes haven’t reached the server yet. Try again online.', 8000);
+  else if (outcome === 'unkept')
+    toast('Couldn’t put everything back: the server didn’t answer, and this device has no room to keep it.', 8000);
 };
 
 export {
