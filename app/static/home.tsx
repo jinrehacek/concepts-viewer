@@ -25,13 +25,28 @@ function Gallery() {
     setNaming(undefined);
     requestAnimationFrame(() => opener.current?.focus());
   }
+  // Serialize reads and writes, including imports. A failed save leaves the last good layout for the next action.
+  const pending = useRef<Promise<Library | undefined>>(Promise.resolve(undefined));
+  const update = useCallback((change?: (layout: Layout) => void, reload = false) => {
+    const previous = pending.current;
+    const next = previous.then(async saved => {
+      const current = reload || !saved ? await readLibrary() : saved;
+      if (!change) return current;
+      const layout = structuredClone(current.layout);
+      change(layout);
+      await saveLayout(layout);
+      return { ...current, layout };
+    });
+    pending.current = next.catch(() => previous);
+    return next.then(setLibrary);
+  }, []);
   const refresh = useCallback(async () => {
     try {
-      setLibrary(await readLibrary());
+      await update(undefined, true);
     } catch {
       setMessage('Couldn’t load the library. Check your connection and reload.');
     }
-  }, []);
+  }, [update]);
   useEffect(() => {
     void refresh();
     function navigate() {
@@ -50,13 +65,6 @@ function Gallery() {
       : (current?.notes ?? library.layout.order)
     : [];
 
-  async function update(change: (layout: Layout) => void) {
-    if (!library) return;
-    const layout = structuredClone(library.layout);
-    change(layout);
-    await saveLayout(layout);
-    setLibrary({ ...library, layout });
-  }
   function move(key: string, drop: Drop) {
     update(layout => place(layout, key, drop)).catch(error => setMessage(error.message));
   }
@@ -65,13 +73,13 @@ function Gallery() {
     const ids = urls.map(url => url.split('/')[2]).filter(id => !library.notes.has(id));
     if (!ids.length) return;
     // A batch can take minutes. Keep moves made while the server was importing it.
-    const { layout } = await readLibrary();
-    if (!layout.folders[folder]) throw Error('Folder no longer exists.');
-    for (const id of new Set(ids)) {
-      if (!layout.order.includes(id)) continue;
-      place(layout, id, { into: folder, ref: layout.folders[folder].notes[0] ?? null, after: false });
-    }
-    await saveLayout(layout);
+    await update(layout => {
+      if (!layout.folders[folder]) throw Error('Folder no longer exists.');
+      for (const id of new Set(ids)) {
+        if (!layout.order.includes(id)) continue;
+        place(layout, id, { into: folder, ref: layout.folders[folder].notes[0] ?? null, after: false });
+      }
+    }, true);
   }
   function open(url: string) {
     rememberFolder(url, folder);
@@ -143,7 +151,8 @@ function Gallery() {
         group = library.layout.folders[id];
       if (group.notes.length && !confirm('Delete “' + group.name + '”? Its drawings will move to My library.')) return;
       await update(layout => {
-        layout.order.splice(layout.order.indexOf(key), 1, ...group.notes);
+        if (!layout.folders[id]) return;
+        layout.order.splice(layout.order.indexOf(key), 1, ...layout.folders[id].notes);
         delete layout.folders[id];
       });
       return;
@@ -156,9 +165,8 @@ function Gallery() {
       return;
     const response = await fetch('/api/notes/' + key, { method: 'DELETE', headers });
     if (!response.ok) throw Error('Couldn’t delete this drawing. Try again.');
-    const next = await readLibrary();
-    setLibrary(next);
-    await saveLayout(next.layout);
+    // readLibrary removes deleted drawings from the stored order and folders.
+    await update(() => {}, true);
   }
   async function upload(files: File[]) {
     if (!files.length || progress || !library) return;

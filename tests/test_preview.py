@@ -20,6 +20,9 @@ class GalleryPreview(unittest.TestCase):
             exporter.export(str(source), 'Writing', base)
             original = preview.cover(base)
             self.assertEqual(preview.cover(base), original)
+            # Scaling the whole drawing also scales the pen. Framing it should produce the same cover.
+            write_json(f'{base}/edits.json', {'strokes': {'0': [2, 0, 0, 2, 0, 0]}})
+            self.assertEqual(preview.cover(base), original)
             write_json(f'{base}/edits.json', {'hidden': [0]})
             empty = preview.cover(base)
             self.assertNotEqual(original, empty)

@@ -26,12 +26,9 @@ function cacheable(url: URL) {
 }
 
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      .then(cache => cache.add('/'))
-      .catch(() => {}),
-  );
+  // Upgrade the shell atomically even when the first visit is directly to a drawing.
+  // Keep the previous worker active if any asset or either library list is unavailable.
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll([...LAUNCH, ...LISTS])));
   self.skipWaiting();
 });
 

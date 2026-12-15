@@ -63,11 +63,12 @@ def strokes(base, meta, edits, muted):
             raw = file.read(8 * count)
             stride = 8 * max(1, math.ceil(count / 1024))
             points = (struct.unpack_from('<ff', raw, offset) for offset in range(0, len(raw), stride))
-            yield (
-                transform(points, edits.get('strokes', {}).get(key)),
-                edits.get('widths', {}).get(key, widths[i]),
-                edits.get('colors', {}).get(key, colors[i]),
-            )
+            matrix = edits.get('strokes', {}).get(key)
+            width = edits.get('widths', {}).get(key, widths[i])
+            if matrix and len(matrix) == 6:
+                a, b, c, d = matrix[:4]
+                width *= math.sqrt(abs(a * d - b * c))
+            yield transform(points, matrix), width, edits.get('colors', {}).get(key, colors[i])
     for stroke in edits.get('ink', []):
         if stroke.get('layer') not in muted:
             p = stroke['p']
