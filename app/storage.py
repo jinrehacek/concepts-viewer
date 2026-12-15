@@ -33,6 +33,7 @@ def library(root=None):
             # The stored file keeps the upload time; notes.json changes on rename.
             src = f'{root}/{ident}/source.concepts'
             uploaded = os.path.getmtime(src if os.path.exists(src) else f'{root}/{ident}/notes.json')
+            uploaded = m.get('created', uploaded)  # a drawing started in the viewer
             if root == ARCHIVE:
                 uploaded = os.stat(f'{root}/{ident}').st_ctime
             rows.append(dict(id=ident, title=m['title'], stats=m['stats'], uploaded=uploaded))

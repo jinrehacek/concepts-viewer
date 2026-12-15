@@ -10,8 +10,9 @@ import tempfile
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
+import canvases
 import concepts
 import exporter
 import live
@@ -39,6 +40,7 @@ STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static')
 HOME_LINK = os.environ.get('HOME_LINK', '')
 MAX_UPLOAD = int(os.environ.get('MAX_UPLOAD_BYTES', 2 * 2**30))
 MAX_EDITS = 64 * 2**20
+MAX_PDF = 256 * 2**20
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'"
@@ -184,8 +186,69 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def read_body(self, limit, too_big):
+        """The request body, or None after answering 411 or 413 from the headers alone."""
+        try:
+            size = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            return self.json(411, dict(error='Size is missing.'))
+        if size > limit:
+            return self.json(413, dict(error=too_big))
+        body = self.rfile.read(size)
+        self.unread_body = False
+        return body
+
+    def post_blank(self):
+        body = self.read_body(4096, 'That name is too long.')
+        if body is None:
+            return
+        try:
+            title = json.loads(body)['title']
+        except (ValueError, TypeError, KeyError):
+            return self.json(400, dict(error='That name couldn’t be read.'))
+        try:
+            self.json(201, canvases.create_blank(title))
+        except canvases.CanvasError as e:
+            self.json(400, dict(error=str(e)))
+
+    def post_pdf(self, ident, query):
+        if not os.path.isdir(f'{NOTES}/{ident}'):
+            return self.json(404, dict(error='This note doesn’t exist.'))
+        try:
+            size = int(self.headers.get('Content-Length', ''))
+        except ValueError:
+            return self.json(411, dict(error='Size is missing.'))
+        if size > MAX_PDF:
+            return self.json(413, dict(error=f'That PDF is over the {MAX_PDF // 2**20} MB limit.'))
+        arg = {k: v[-1] for k, v in parse_qs(query).items()}
+        with tempfile.NamedTemporaryFile(dir=TMP, suffix='.pdf') as f:
+            left = size
+            while left:
+                chunk = self.rfile.read(min(1 << 20, left))
+                if not chunk:
+                    return self.json(400, dict(error='The upload was cut off. Try again.'))
+                f.write(chunk)
+                left -= len(chunk)
+            self.unread_body = False
+            f.flush()
+            try:
+                if arg.get('inspect') == '1':
+                    return self.json(200, canvases.inspect_pdf(f.name))
+                placed = canvases.place_pdf(
+                    ident, f.name, arg.get('pages', ''), arg.get('x'), arg.get('y'), arg.get('gap'), arg.get('dir')
+                )
+            except canvases.CanvasError as e:
+                return self.json(422, dict(error=str(e)))
+        self.json(200, placed)
+
     def do_POST(self):
         self.unread_body = True
+        path, _, query = self.path.partition('?')
+        pdf = re.fullmatch(rf'/api/notes/({ID})/pdf', path)
+        if path == '/api/notes/blank' or pdf:
+            if not self.guarded():
+                return
+            return self.post_pdf(pdf.group(1), query) if pdf else self.post_blank()
         if self.path != '/api/notes':
             return self.json(404, dict(error='Not found.'))
         if not self.guarded():
