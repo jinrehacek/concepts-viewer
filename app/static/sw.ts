@@ -153,6 +153,8 @@ self.addEventListener('message', event => {
   if (!Array.isArray(urls)) return;
   event.waitUntil(
     (async () => {
+      // A page that loaded while this worker was activating missed its claim, and would stay uncontrolled.
+      await self.clients.claim();
       const cache = await caches.open(CACHE);
       // All at once: the sooner the copy is complete, the sooner the reader can go offline.
       await Promise.all(
