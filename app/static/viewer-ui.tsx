@@ -2,10 +2,14 @@
 // modules in viewer/. It never imports them: the two sides talk only through bridge.ts.
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { PaperDialog } from './ui/paper';
+import { PdfDialog } from './ui/pdf';
 import { Shortcuts } from './ui/shortcuts';
 
 createRoot(document.getElementById('ui')!).render(
   <StrictMode>
     <Shortcuts />
+    <PaperDialog />
+    <PdfDialog />
   </StrictMode>,
 );

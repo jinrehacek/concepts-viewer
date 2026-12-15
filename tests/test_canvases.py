@@ -239,8 +239,8 @@ class PaperSaves(Storage):
         self.save({'layers': {}}, 0)
         self.save({'paper': {'kind': 'ruled', 'spacing': 7}, 'layers': {}}, 1)
         stroke = dict(id='b', p=[0, 0, 5, 5], w=1, c=0)
-        rev, merged = self.save({'ink': [stroke], 'layers': {}}, 1)  # saved against rev 1, before the paper
-        self.assertTrue(merged or rev == 3)
+        rev, _ = self.save({'ink': [stroke], 'layers': {}}, 1)  # saved against rev 1, before the paper
+        self.assertEqual(rev, 3)
         self.assertEqual(self.stored()['paper'], {'kind': 'ruled', 'spacing': 7.0})
         self.assertEqual([i['id'] for i in self.stored()['ink']], ['b'])
 

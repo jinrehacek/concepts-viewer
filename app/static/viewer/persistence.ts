@@ -25,6 +25,7 @@ import {
 } from './document.js';
 import { removedImages } from './images.js';
 import { createSaveQueue } from './queue.js';
+import { paper } from './paper.js';
 import type { InkRecord, Matrix } from './types.js';
 
 const REJOIN = 'concepts-rejoin';
@@ -90,6 +91,8 @@ const snapshot = () => {
     hiddenImages: [...removedImages],
     colors: Object.fromEntries([...recolored].map(s => [s, colors[s]])),
     ink,
+    // Left out until someone picks a paper. The server keeps a stored one when a save has none.
+    ...(paper.current && { paper: { ...paper.current } }),
   };
 };
 
