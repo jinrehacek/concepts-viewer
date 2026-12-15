@@ -13,8 +13,9 @@ git ignores every build output.
     npm run build           # modules, then bundle, then css
     npm run watch           # all three steps rebuild on save; reload the page
     npm run check           # Biome lint and format check, then strict tsc
-    node --test tests/queue.mjs tests/ink.mjs
+    node --test tests/queue.mjs tests/ink.mjs tests/outbox.mjs
     npm run build && PYTHONPATH=app uv run python tests/browser.py
+    PYTHONPATH=app uv run python tests/offline.py
 
 `npm run modules`, `npm run bundle` and `npm run css` run each build step on its own.
 
@@ -37,6 +38,8 @@ The hooks run `ruff format`, `ruff check --fix` and `biome check --write` on sta
 **Sort imports only in React files.** Biome's import sorting covers `*.tsx` only. Sorting the viewer's imports would change its load order.
 
 ## Static files
+
+The service worker, `sw.ts`, is the exception: the server serves it as `/sw.js`, so it controls every page. It runs as a classic worker script, so it imports nothing, and `tsconfig.sw.json` type-checks it against the worker's globals instead of the DOM. See [offline.md](offline.md).
 
 The server serves `/static/<name>.js|css` and `/static/viewer/<name>.js`. A name may contain only lowercase letters and hyphens. The build therefore emits no hashed chunks and no source maps. A new entry point needs a name in that form, or a wider route on the server.
 
