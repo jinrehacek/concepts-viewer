@@ -114,6 +114,9 @@ let base = outbox.base,
   release = outbox.release,
   // The device couldn't store unsaved work, so closing the tab would lose it.
   unkept = false,
+  // The server has this tab's saves but the offline copy doesn't. The record stays, with nothing left to send, until a
+  // later save writes the copy or, once the tab is closed, a drain does. See drainRecord.
+  uncopied = false,
   troubled = false;
 
 // One write at a time, in order: two at once would both ask for the record's lock, and the second would wait forever.
@@ -126,7 +129,7 @@ function keep(kept: Kept<string>) {
 
 async function keepOnce({ attempt, draft, revision, continuation }: Kept<string>) {
   try {
-    if (!attempt && !draft) {
+    if (!attempt && !draft && !uncopied) {
       if (release) await deleteRecord(outbox.key);
       release?.();
       release = null;
@@ -158,6 +161,18 @@ async function keepOnce({ attempt, draft, revision, continuation }: Kept<string>
 }
 const bodyOf = (body: string | Record<string, never>) => (typeof body === 'string' ? body : '{}');
 
+async function copySaved(body: string, result: { rev: number; merged: boolean }) {
+  if (!result.merged) return cacheEdits(manifest.id, generation, body, result.rev);
+  if (!navigator.serviceWorker?.controller) return true;
+  try {
+    const now = await fetchEdits(manifest.id, generation);
+    return cacheEdits(manifest.id, generation, JSON.stringify(now.state), now.rev);
+  } catch (error) {
+    // A replaced or deleted drawing has no copy to bring up to date.
+    return !(error instanceof SaveError && error.retry);
+  }
+}
+
 const saves = createSaveQueue<string>({
   revision: edits.rev || 0,
   continuation: outbox.continuation,
@@ -170,16 +185,8 @@ const saves = createSaveQueue<string>({
   keep,
   async acked(attempt, result) {
     // Before the record goes: until the copy has the save, the record is what shows it offline. A merged save's
-    // result is only on the server. If it can't be read, the save is resent, with the same id, to try again.
-    if (!result.merged) await cacheEdits(manifest.id, generation, bodyOf(attempt.body), result.rev);
-    else if (navigator.serviceWorker?.controller) {
-      try {
-        const now = await fetchEdits(manifest.id, generation);
-        await cacheEdits(manifest.id, generation, JSON.stringify(now.state), now.rev);
-      } catch (error) {
-        if (error instanceof SaveError && error.retry) throw error;
-      }
-    }
+    // result is only on the server, so it is read first.
+    uncopied = !(await copySaved(bodyOf(attempt.body), result));
     base = bodyOf(attempt.body);
     if (troubled) {
       toast('Back online. Your changes are saved.');

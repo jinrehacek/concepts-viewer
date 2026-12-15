@@ -3,17 +3,18 @@
 
 // Also in sw.ts.
 const CACHE = 'concepts-offline-v1';
-// Also in sw.ts. Whatever writes a note's copy of edits.json holds this lock, so checking for a newer copy and
-// writing are one step: an older revision never replaces a newer one.
-const editsLock = (note: string) => `concepts-edits-copy-${note}`;
+// Also in sw.ts. Every write of a note's files holds this lock, so checking what the copy holds and writing are one
+// step: an older revision never replaces a newer one.
+const noteLock = (note: string) => `concepts-note-copy-${note}`;
 const locked = (note: string, write: () => Promise<void>) =>
-  navigator.locks ? navigator.locks.request(editsLock(note), write) : write();
+  navigator.locks ? navigator.locks.request(noteLock(note), write) : write();
 
 /** After a save, the offline copy of the note's edits becomes what the server now has, so reopening the note
  * offline shows it. A copy of a later revision of the same drawing stays: a resent save is answered with its first,
- * older revision. So does a copy of another drawing: a save of the old one can be answered after the copy moved on. */
+ * older revision. So does a copy of another drawing: a save of the old one can be answered after the copy moved on.
+ * False when the copy couldn't be written, for example because storage is full. */
 export async function cacheEdits(note: string, generation: string, state: string, rev: number) {
-  if (!navigator.serviceWorker?.controller) return;
+  if (!navigator.serviceWorker?.controller) return true;
   const body = state === '{}' ? `{"rev":${rev}}` : `${state.slice(0, -1)},"rev":${rev}}`;
   try {
     const cache = await caches.open(CACHE);
@@ -37,7 +38,10 @@ export async function cacheEdits(note: string, generation: string, state: string
         }),
       );
     });
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** This device's copy of a note's edits, if it belongs to this drawing. */

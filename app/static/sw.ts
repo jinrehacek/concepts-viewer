@@ -59,9 +59,11 @@ const FETCHED = 'X-Concepts-Fetched';
 const SINCE = 'X-Concepts-Since';
 const fetchedAt = (response: Response | undefined) => Number(response?.headers.get(FETCHED)) || 0;
 
-// Also in offline.ts, which writes the edits a save leaves. A reply to a request sent before that save can arrive
-// after it, and must not put the older revision back.
-const editsLock = (note: string) => `concepts-edits-copy-${note}`;
+// Also in offline.ts, which writes the edits a save leaves. Every write of a note's files holds the note's lock, so
+// checking what the copy holds and writing are one step.
+const noteLock = (note: string) => `concepts-note-copy-${note}`;
+const locked = (note: string, write: () => Promise<void>) =>
+  self.navigator.locks ? self.navigator.locks.request(noteLock(note), write) : write();
 const revOf = async (response: Response | undefined) =>
   (
     await response
@@ -70,20 +72,11 @@ const revOf = async (response: Response | undefined) =>
       .catch(() => null)
   )?.rev || 0;
 
-async function keepNewest(cache: Cache, request: Request, reply: Response, note: string) {
-  // Read before taking the lock, so a slow download doesn't hold up the page's writes.
-  const response = new Response(await reply.arrayBuffer(), { headers: reply.headers });
-  const write = async () => {
-    const kept = await cache.match(request);
-    const drawing = (r: Response) => r.headers.get('X-Concepts-Drawing');
-    if (kept && drawing(kept) === drawing(response) && (await revOf(kept)) > (await revOf(response))) return;
-    await cache.put(request, response);
-  };
-  await (self.navigator.locks ? self.navigator.locks.request(editsLock(note), write) : write());
-}
-
 const generationOf = async (response: Response | undefined) => {
-  const meta = await response?.json().catch(() => null);
+  const meta = await response
+    ?.clone()
+    .json()
+    .catch(() => null);
   return meta ? String(meta.generation || meta.fingerprint) : null;
 };
 
@@ -106,16 +99,23 @@ async function store(cache: Cache, request: Request, response: Response, started
       await forget(cache, id => listed.has(id));
     }
   }
-  // A replaced drawing: never pair its new notes.json with the old notes.bin or edits. Files requested since this
-  // notes.json went out are the new drawing's, so they stay, and so does the page, which is the same for any drawing.
-  // Replies to requests sent earlier, still on their way, are the old drawing's too.
-  let since = 0;
-  if (note && path !== `/n/${note}/`) {
+  const headers = new Headers(response.headers);
+  headers.set(FETCHED, String(started));
+  const status = { status: 200, statusText: response.statusText, headers };
+  if (!note || path === `/n/${note}/`) return cache.put(request, new Response(response.body, status));
+  // A note's file is read in full first, so a slow download doesn't hold the lock, and the copy is checked once it's
+  // here: the drawing may have been replaced meanwhile.
+  const body = await response.arrayBuffer();
+  await locked(note, async () => {
+    // A replaced drawing: never pair its new notes.json with the old notes.bin or edits. Files requested since this
+    // notes.json went out are the new drawing's, so they stay, and so does the page, which is the same for any
+    // drawing. Replies to requests sent earlier, still on their way, are the old drawing's too.
     const manifest = await cache.match(`/n/${note}/notes.json`);
-    since = Number(manifest?.headers.get(SINCE)) || 0;
+    let since = Number(manifest?.headers.get(SINCE)) || 0;
     if (started < since) return;
+    const kept = new Response(body, status);
     if (path.endsWith('/notes.json')) {
-      const [before, after] = await Promise.all([generationOf(manifest), generationOf(response.clone())]);
+      const [before, after] = await Promise.all([generationOf(manifest), generationOf(kept)]);
       if (before && after && before !== after) {
         since = started;
         for (const old of await cache.keys()) {
@@ -124,14 +124,17 @@ async function store(cache: Cache, request: Request, response: Response, started
           if (fetchedAt(await cache.match(old)) < started) await cache.delete(old);
         }
       }
+      headers.set(SINCE, String(since));
+      return cache.put(request, new Response(body, status));
     }
-  }
-  const headers = new Headers(response.headers);
-  headers.set(FETCHED, String(started));
-  if (path.endsWith('/notes.json')) headers.set(SINCE, String(since));
-  const kept = new Response(response.body, { status: 200, statusText: response.statusText, headers });
-  if (note && path.endsWith('/edits.json')) return keepNewest(cache, request, kept, note);
-  await cache.put(request, kept);
+    // A reply to a request sent before a save can arrive after it, and must not put the older revision back.
+    if (path.endsWith('/edits.json')) {
+      const before = await cache.match(request);
+      const drawing = (r: Response) => r.headers.get('X-Concepts-Drawing');
+      if (before && drawing(before) === drawing(kept) && (await revOf(before)) > (await revOf(kept))) return;
+    }
+    await cache.put(request, kept);
+  });
 }
 
 /** The copy of a request, marked as coming from this device. An unseen note's page falls back to any viewer page:

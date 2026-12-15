@@ -977,6 +977,31 @@ def merged_orphan(device, server):
     home.close()
 
 
+def copy_full(device, server):
+    """The offline copy can't be written when a save is answered, for example because storage is full. The tab keeps
+    a record of the save, so the note still reopens offline with it."""
+    note = server.upload('CopyFull')
+    page = device.page(note)
+    controlled(page, note)
+    page.evaluate("""() => {
+      const put = Cache.prototype.put;
+      Cache.prototype.put = function (...args) {
+        if (!String(args[0]).endsWith('edits.json')) return put.apply(this, args);
+        return Promise.reject(new DOMException('Quota exceeded', 'QuotaExceededError'));
+      };
+    }""")
+    edit(page)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the save', page=page)
+    wait_until(lambda: kept_strokes(page) == [1], 'a record of the saved stroke', page=page)
+    page.close()
+    device.offline(True)
+    page = device.page(note)
+    assert ink(page) == 1, 'the saved stroke is missing offline'
+    device.offline(False)
+    page.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -1027,6 +1052,7 @@ def main():
         refetch_other_drawing,
         ack_after_replace,
         merged_orphan,
+        copy_full,
         deleted_note,
     ]
     only = set(sys.argv[1:])

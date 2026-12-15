@@ -115,18 +115,21 @@ export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
 // The offline copy of the note's edits still predates what was just sent, and with the record gone nothing else on
 // this device would show the sent work offline. The answer to a save may be older than the server's edits, after a
 // merge or a resend, so the copy is the server's edits now. Failing that, the record's state, unless the copy is newer.
-// A merged result is only on the server, so the record stays until it can be read.
+// A merged result is only on the server, so the record stays until it can be read. It also stays while the copy
+// can't be written, for example because storage is full.
 async function refreshCopy(record: OutboxRecord, signal?: AbortSignal) {
+  let copied: boolean;
   try {
     const { rev, state } = await fetchEdits(record.note, record.generation, signal);
-    return cacheEdits(record.note, record.generation, JSON.stringify(state), rev);
+    copied = await cacheEdits(record.note, record.generation, JSON.stringify(state), rev);
   } catch (error) {
     if (record.continuation) {
       if (error instanceof SaveError && error.retry) throw error;
       return;
     }
+    copied = await cacheEdits(record.note, record.generation, record.base, record.rev);
   }
-  await cacheEdits(record.note, record.generation, record.base, record.rev);
+  if (!copied) throw new SaveError('storage', true);
 }
 
 /** Sends the records of closed tabs. Stops at the first sign of being offline. Records the server refuses for
