@@ -33,6 +33,7 @@ import { toggleMini } from './minimap.js';
 import { startStroke, tipPredictor } from './ink.js';
 import { previewInk, cancelInk } from './live.js';
 import { inkMetrics } from './ink-metrics.js';
+import { modalOpen, openShortcuts } from '../bridge.js';
 
 declare global {
   interface HTMLElementEventMap {
@@ -682,7 +683,8 @@ addEventListener('keyup', e => {
   }
 });
 addEventListener('keydown', e => {
-  if ($<HTMLDialogElement>('keys').open) return;
+  // A React dialog handles its own keys. Radix closes it on Esc before this listener runs, and marks that handled.
+  if (e.defaultPrevented || modalOpen()) return;
   // Typing a colour code is not a shortcut. Esc closes an open popover first, natively.
   if ((e.target as Element).matches?.('input:not([type]), input[type=text]')) return;
   if (e.key === 'Escape' && document.querySelector(':popover-open')) return;
@@ -709,7 +711,7 @@ addEventListener('keydown', e => {
   else if (k === '0') showAll();
   else if (k === '[') goSection(view.currentSection - 1);
   else if (k === ']') goSection(view.currentSection + 1);
-  else if (k === '?') $<HTMLDialogElement>('keys').showModal();
+  else if (k === '?') openShortcuts();
   else if (lower === 's') togglePanel('sections');
   else if (lower === 'c') togglePanel('focus');
   else if (lower === 't') togglePanel('time');
@@ -725,10 +727,7 @@ addEventListener('keydown', e => {
   else if ((k === 'Delete' || k === 'Backspace') && view.editing && view.selBox) removeSelection();
   else if (k === 'Escape') {
     // Esc closes whatever is open; with nothing open it goes back to the list of notes.
-    const open =
-      Object.keys(panels).some(p => !$(p).hidden) ||
-      document.fullscreenElement ||
-      document.querySelector('dialog[open]');
+    const open = Object.keys(panels).some(p => !$(p).hidden) || document.fullscreenElement;
     if (view.editing) {
       view.selBox ? setSelection([], []) : setEditing(false);
     } else if (open) closePanels();

@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["app/static/**/*.ts", "tests/*.mjs"]
+    "includes": ["app/static/**/*.ts", "app/static/**/*.tsx", "tests/*.mjs"]
   },
   "formatter": {
     "enabled": true,
@@ -21,6 +21,9 @@
       "style": {
         "noNonNullAssertion": "off",
         "useTemplate": "off"
+      },
+      "suspicious": {
+        "noExplicitAny": "error"
       }
     }
   },
@@ -32,5 +35,29 @@
   },
   "assist": {
     "enabled": false
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["app/static/viewer/**/*.ts", "tests/*.mjs"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "useHookAtTopLevel": "off",
+            "noComponentHookFactories": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["app/static/**/*.tsx"],
+      "assist": {
+        "enabled": true,
+        "actions": {
+          "source": {
+            "organizeImports": "on"
+          }
+        }
+      }
+    }
+  ]
 }

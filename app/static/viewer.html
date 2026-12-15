@@ -7,6 +7,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/viewer.css">
+<link rel="stylesheet" href="/static/viewer-ui.css">
 </head>
 <body>
 <canvas id="c" tabindex="0" role="img" aria-label="Handwritten notes. Drag to move, pinch or scroll to zoom."></canvas>
@@ -129,25 +130,8 @@
     <button id="del" title="Delete (Del)" aria-label="Delete"><svg class="i" viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></button>
   </span>
 </div>
-<dialog id="keys" aria-label="Keyboard shortcuts">
-  <h2>Keyboard shortcuts</h2>
-  <dl>
-    <dt><kbd>+</kbd> <kbd>−</kbd> <kbd>0</kbd></dt><dd>Zoom, show everything</dd>
-    <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous and next section</dd>
-    <dt><kbd>S</kbd> <kbd>C</kbd> <kbd>T</kbd></dt><dd>Sections, colours, time machine</dd>
-    <dt><kbd>K</kbd></dt><dd>Play or pause the replay</dd>
-    <dt><kbd>D</kbd> <kbd>F</kbd> <kbd>N</kbd></dt><dd>Dark paper, full screen, minimap</dd>
-    <dt><kbd>E</kbd></dt><dd>Edit</dd>
-    <dt><kbd>V</kbd> <kbd>P</kbd> <kbd>M</kbd> <kbd>R</kbd></dt><dd>Select, pen, marker, eraser</dd>
-    <dt>S Pen button</dt><dd>Hold to erase while writing</dd>
-    <dt><kbd>Shift</kbd></dt><dd>Add to the selection</dd>
-    <dt><kbd>Space</kbd></dt><dd>Hold to drag the view while editing</dd>
-    <dt><kbd>Del</kbd> <kbd>Ctrl+D</kbd></dt><dd>Delete, duplicate</dd>
-    <dt><kbd>Ctrl+Z</kbd></dt><dd>Undo. Add Shift to redo</dd>
-    <dt><kbd>Esc</kbd></dt><dd>Close what’s open, or go back to all notes</dd>
-  </dl>
-  <form method="dialog"><button class="text">Close</button></form>
-</dialog>
+<div id="ui"></div>
 <script type="module" src="/static/viewer/main.js"></script>
+<script type="module" src="/static/viewer-ui.js"></script>
 </body>
 </html>

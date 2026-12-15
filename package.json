@@ -2,17 +2,30 @@
   "name": "concepts-viewer-web",
   "private": true,
   "type": "module",
-  "description": "The viewer's browser code: strict TypeScript, compiled file by file next to the sources by esbuild",
+  "description": "The browser code: strict TypeScript. esbuild compiles the canvas viewer file by file next to its sources and bundles the React UI; Tailwind builds the UI's CSS",
   "scripts": {
-    "build": "esbuild app/static/*.ts app/static/viewer/*.ts --outbase=app/static --outdir=app/static --format=esm --target=es2022 --log-level=warning",
-    "watch": "npm run build -- --watch=forever",
+    "build": "npm run modules && npm run bundle && npm run css",
+    "modules": "esbuild app/static/*.ts app/static/viewer/*.ts --outbase=app/static --outdir=app/static --format=esm --target=es2022 --log-level=warning",
+    "bundle": "esbuild app/static/*.tsx --bundle --jsx=automatic --minify --outbase=app/static --outdir=app/static --format=esm --target=es2022 --log-level=warning",
+    "css": "tailwindcss -i app/static/ui/tailwind.css -o app/static/viewer-ui.css --minify",
+    "watch": "npm run modules -- --watch=forever & npm run bundle -- --watch=forever & npm run css -- --watch=always & wait",
     "types": "tsc --noEmit -p tsconfig.json",
     "lint": "biome ci .",
     "check": "npm run lint && npm run types"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@tailwindcss/cli": "4.3.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
+    "tailwindcss": "4.3.5",
     "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "1.3.4",
+    "lucide-react": "1.91.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }
