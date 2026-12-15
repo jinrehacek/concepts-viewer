@@ -56,9 +56,9 @@ server's memory, and the server holds `.server.lock` in the data folder to refus
 
 ## Develop
 
-The server is Python 3.13, managed with uv. The browser code is strict TypeScript in `app/static`. esbuild compiles
-each `.ts` file to a `.js` file beside it, and git ignores those. See `docs/frontend.md` for the browser side and
-`docs/backend.md` for how the server is put together.
+The server is Python 3.13, managed with uv. The browser code is strict TypeScript in `app/static`, with a few React
+components. `npm run build` writes the compiled `.js` and `.css` files beside the sources, and git ignores them.
+`docs/frontend.md` covers the browser build and the git hooks. `docs/backend.md` covers the server.
 
     uv sync && npm ci
     npm run watch                          # recompiles on save
