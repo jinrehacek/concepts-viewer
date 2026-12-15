@@ -124,8 +124,16 @@ def choose_paper(page, kind, spacing=None):
 
 def blank_from_home(page, url, title):
     page.goto(url + '/')
-    page.once('dialog', lambda d: d.accept(title))
+    before = page.request.get('/api/notes').json()
     page.click('#newDrawing')
+    name = page.get_by_label('Drawing name')
+    name.fill('Discard this')
+    name.press('Escape')
+    name.wait_for(state='hidden')
+    assert page.request.get('/api/notes').json() == before
+    page.click('#newDrawing')
+    name.fill(title)
+    name.press('Enter')
     page.wait_for_url('**/n/*/')
     opened(page)
     assert page.locator('#name').text_content() == title

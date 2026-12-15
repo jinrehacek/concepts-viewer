@@ -2,8 +2,8 @@
 
 The browser code lives in `app/static`. It has two parts, and each builds differently.
 
-- **The canvas viewer** is `viewer/*.ts`, with `home.ts`, `archive.ts` and `bridge.ts`. esbuild compiles each file to a `.js` file beside it, and the browser loads the files as separate ES modules. Nothing gets bundled. Module order is load order: `boot.ts` fetches the note and creates the WebGL context at the top level, and the modules after it set up the page as they load. `tests/browser.py` imports `/static/viewer/document.js` and `geometry.js` in the page to read live state, which only works because these files stay unbundled.
-- **The React UI** is `viewer-ui.tsx` and `ui/*.tsx`. esbuild bundles it with React, Radix and Lucide, minifies it and writes `viewer-ui.js`. Tailwind builds `viewer-ui.css` from `ui/tailwind.css`. The viewer page loads both after the canvas modules.
+- **The canvas viewer** is `viewer/*.ts`, with `archive.ts` and `bridge.ts`. esbuild compiles each file to a `.js` file beside it, and the browser loads the files as separate ES modules. Nothing gets bundled. Module order is load order: `boot.ts` fetches the note and creates the WebGL context at the top level, and the modules after it set up the page as they load. `tests/browser.py` imports `/static/viewer/document.js` and `geometry.js` in the page to read live state, which only works because these files stay unbundled.
+- **The React UI** has two entry points. The gallery loads `home.js` from `home.tsx`. The drawing page loads `viewer-ui.js` from `viewer-ui.tsx`. esbuild bundles each entry with React, Radix, Lucide and the components it uses from `ui/`. Both pages load `viewer-ui.css`, which Tailwind builds from `ui/tailwind.css`.
 
 git ignores every build output.
 

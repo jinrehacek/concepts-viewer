@@ -18,6 +18,7 @@ import canvases
 import concepts
 import exporter
 import live
+import preview
 import storage
 from edits import Conflict, clean_edits, read_edits, save_edits
 from storage import build_lock, clean_library, edits_lock, install, library, pick_id, stamp, write_json
@@ -411,6 +412,12 @@ def note_file(request, kind, ident, rest=None):
                 ('Cache-Control', 'no-store'),
             ],
         )
+    if rest == '/preview.png' and kind == 'n':
+        try:
+            body = preview.cover(base)
+        except (OSError, ValueError, OverflowError):
+            return answer(404, dict(error='Preview unavailable.'))
+        return reply(200, body, 'image/png', [('Cache-Control', 'no-cache')])
     if rest == '/notes.bin':
         return stored(request, f'{base}/notes.bin', 'application/octet-stream')
     if re.fullmatch(r'/images/[0-9a-f-]{36}\.(?:png|jpg|jpeg|webp|gif)', rest):
