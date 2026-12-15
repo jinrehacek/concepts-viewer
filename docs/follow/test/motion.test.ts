@@ -39,7 +39,7 @@ test('a pure zoom stays under the zoom cap', () => {
   assert.ok(zoom <= DEFAULT_LIMITS.maxZoom * 1.03);
 });
 
-test('a long glide zooms out on the way and needs less time than a straight pan', () => {
+test('a long glide zooms out on the way', () => {
   const from = { cx: 0, cy: 0, scale: 1 },
     to = { cx: 2400, cy: 0, scale: 1 },
     limits = { ...DEFAULT_LIMITS, maxMs: 60_000 },
@@ -47,7 +47,15 @@ test('a long glide zooms out on the way and needs less time than a straight pan'
     straight = plan(from, to, view, { ...limits, rho: 0 }, 'glide');
   assert.ok(curved.at(curved.duration / 2).scale < 0.9);
   assert.equal(straight.at(straight.duration / 2).scale, 1);
-  assert.ok(curved.duration < straight.duration);
+});
+
+test('zooming out only saves time on very long moves, because the zoom cap limits it', () => {
+  const limits = { ...DEFAULT_LIMITS, maxMs: 60_000 },
+    time = (d: number, rho: number) =>
+      plan({ cx: 0, cy: 0, scale: 1 }, { cx: d, cy: 0, scale: 1 }, view, { ...limits, rho }, 'glide').duration;
+  // Two screens away the straight pan is quicker. Six screens away the curved path is.
+  assert.ok(time(2560, 1.2) > time(2560, 0));
+  assert.ok(time(7680, 1.2) < time(7680, 0));
 });
 
 test('moves too long to glide become cuts that fade out quickly', () => {

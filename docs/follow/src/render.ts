@@ -108,7 +108,13 @@ export const drawPen = (ctx: CanvasRenderingContext2D, cam: Camera, view: Size, 
 };
 
 /** A small arrow on the screen edge pointing at an off-screen board point. Returns false if the point is visible. */
-export const drawEdgeArrow = (ctx: CanvasRenderingContext2D, cam: Camera, view: Size, target: Vec): boolean => {
+export const drawEdgeArrow = (
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  view: Size,
+  target: Vec,
+  avoid: Rect | null = null,
+): boolean => {
   const p = toScreen(cam, view, target),
     inset = 22;
   if (p.x >= 0 && p.x <= view.w && p.y >= 0 && p.y <= view.h) return false;
@@ -117,9 +123,14 @@ export const drawEdgeArrow = (ctx: CanvasRenderingContext2D, cam: Camera, view: 
     dx = p.x - cx,
     dy = p.y - cy,
     k = Math.min((cx - inset) / Math.abs(dx || 1e-6), (cy - inset) / Math.abs(dy || 1e-6)),
-    x = cx + dx * k,
-    y = cy + dy * k,
     a = Math.atan2(dy, dx);
+  let x = cx + dx * k,
+    y = cy + dy * k;
+  // Slide out from under the inset along the edge the arrow sits on.
+  if (avoid && x >= avoid.x0 - 14 && x <= avoid.x1 + 14 && y >= avoid.y0 - 14 && y <= avoid.y1 + 14) {
+    if (Math.abs(y - inset) < 1 || Math.abs(y - (view.h - inset)) < 1) x = avoid.x0 - 18;
+    else y = avoid.y1 + 18;
+  }
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(a);

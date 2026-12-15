@@ -231,7 +231,7 @@ const drawFollower = (seat: Seat, s: Shared) => {
   drawBoard(ctx, f.camera, view, lesson, t);
   if (s.pen) drawPen(ctx, f.camera, view, s.pen, s.writing);
   const away = f.mode !== 'following';
-  if (edgeArrow && away && s.pen) drawEdgeArrow(ctx, f.camera, view, s.pen);
+  if (edgeArrow && away && s.pen) drawEdgeArrow(ctx, f.camera, view, s.pen, insetShown(f) ? insetRect(view) : null);
   if (insetShown(f)) {
     const where = insetRect(view),
       size = { w: where.x1 - where.x0, h: where.y1 - where.y0 };
