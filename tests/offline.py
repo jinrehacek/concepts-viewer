@@ -7,6 +7,7 @@ can stop and restart it on the same port. Each scenario gets its own browser pro
     PYTHONPATH=app uv run python tests/offline.py
 """
 
+import argparse
 import sys
 import traceback
 import urllib.error
@@ -60,7 +61,6 @@ from offline_worker import (
 
 
 def main():
-    server = Server()
     scenarios = [
         installable,
         reopen_offline,
@@ -100,12 +100,24 @@ def main():
         unkept_expired_reset,
         deleted_note,
     ]
-    only = set(sys.argv[1:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--shard', type=int, choices=(1, 2), help='Run one half of the offline suite')
+    parser.add_argument('names', nargs='*')
+    args = parser.parse_args()
+    unknown = set(args.names) - {scenario.__name__ for scenario in scenarios}
+    if unknown:
+        parser.error(f'Unknown scenarios: {sorted(unknown)}')
+    if args.names:
+        if args.shard:
+            parser.error('Choose either a shard or named scenarios')
+        scenarios = [scenario for scenario in scenarios if scenario.__name__ in args.names]
+    elif args.shard:
+        scenarios = scenarios[args.shard - 1 :: 2]
+
+    server = Server()
     try:
         with sync_playwright() as pw:
             for scenario in scenarios:
-                if only and scenario.__name__ not in only:
-                    continue
                 device = Device(pw, server)
                 try:
                     scenario(device, server)
