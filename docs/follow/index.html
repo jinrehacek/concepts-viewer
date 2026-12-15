@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Follow camera playground</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Follow camera playground</h1>
+      <p>
+        A presenter writes a worked example on a tablet. Two followers watch: a laptop sharing the view into a call,
+        and a reader who can drag, pinch, scroll or use arrow keys to look around. Press <kbd>R</kbd> on a follower to
+        return.
+      </p>
+    </header>
+    <main>
+      <div class="stage">
+        <section class="device" id="presenter">
+          <div class="device-head">
+            <h2>Presenter tablet</h2>
+            <button type="button" id="freeze" aria-pressed="false">Freeze shared view</button>
+          </div>
+          <div class="screen"><canvas aria-label="Presenter's tablet"></canvas></div>
+        </section>
+        <section class="device follower" data-follower="0">
+          <div class="device-head">
+            <h2>Laptop in the call</h2>
+            <select aria-label="Laptop screen"></select>
+            <button type="button" class="actual" aria-pressed="false" title="Show the screen at its real size, up to the page width">Actual size</button>
+          </div>
+          <div class="screen">
+            <canvas tabindex="0" aria-label="Laptop view. Drag to pan, scroll or pinch to zoom, R to return."></canvas>
+            <div class="chip" role="status"></div>
+          </div>
+        </section>
+        <section class="device follower" data-follower="1">
+          <div class="device-head">
+            <h2>Reader</h2>
+            <select aria-label="Reader screen"></select>
+            <button type="button" class="actual" aria-pressed="false" title="Show the screen at its real size, up to the page width">Actual size</button>
+          </div>
+          <div class="screen">
+            <canvas tabindex="0" aria-label="Reader view. Drag to pan, scroll or pinch to zoom, R to return."></canvas>
+            <div class="chip" role="status"></div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="controls">
+        <fieldset>
+          <legend>Lesson</legend>
+          <div class="row">
+            <button type="button" id="play">Pause</button>
+            <button type="button" id="restart">Restart</button>
+            <select id="speed" aria-label="Playback speed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </div>
+          <label class="range">
+            <span>Time <output id="timeOut"></output></span>
+            <input type="range" id="time" min="0" step="10" />
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>What the presenter shares</legend>
+          <label class="choice"><input type="radio" name="strategy" value="calculation" checked /> Frame the active calculation</label>
+          <label class="choice"><input type="radio" name="strategy" value="line" /> Frame the current line</label>
+          <label class="choice"><input type="radio" name="strategy" value="mirror" /> Mirror the tablet screen</label>
+          <label class="choice"><input type="radio" name="strategy" value="pen" /> Chase the pen</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Getting back to the presenter</legend>
+          <label class="check"><input type="checkbox" id="autoReturn" checked /> Return by itself when new writing appears</label>
+          <label class="range">
+            <span>After the reader is idle for <output id="delayOut"></output></span>
+            <input type="range" id="delay" min="1000" max="12000" step="500" value="4000" />
+          </label>
+          <label class="check"><input type="checkbox" id="stayIfVisible" checked /> Stay put while new writing is already on screen</label>
+          <label class="select">
+            <span>Live inset</span>
+            <select id="inset">
+              <option value="away" selected>While looking elsewhere</option>
+              <option value="always">Always</option>
+              <option value="off">Off</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="edgeArrow" checked /> Arrow at the edge towards the pen</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Motion</legend>
+          <label class="select">
+            <span>Automatic moves</span>
+            <select id="style">
+              <option value="glide">Glide</option>
+              <option value="cut">Cut through a short fade</option>
+            </select>
+          </label>
+          <label class="range">
+            <span>Fastest pan <output id="maxPanOut"></output></span>
+            <input type="range" id="maxPan" min="0.2" max="2.5" step="0.1" value="1" />
+          </label>
+          <label class="range">
+            <span>Zoom out on long moves <output id="rhoOut"></output></span>
+            <input type="range" id="rho" min="0" max="1.6" step="0.1" value="1.2" />
+          </label>
+          <label class="range">
+            <span>Room around the frame <output id="slackOut"></output></span>
+            <input type="range" id="slack" min="0" max="1" step="0.05" value="0.25" />
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Numbers since restart</legend>
+          <table id="numbers">
+            <thead>
+              <tr>
+                <th scope="col"></th>
+                <th scope="col">Laptop</th>
+                <th scope="col">Reader</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </fieldset>
+      </aside>
+    </main>
+    <script src="follow.js"></script>
+  </body>
+</html>
