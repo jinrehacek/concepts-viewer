@@ -21,8 +21,11 @@ after the browser has been closed, and its edits are sent when the device reconn
 
 1. An edit is saved 350 ms after the last change, as today. Before the request goes out, the whole edit state is
    written to IndexedDB as an attempt with a fresh save id. Edits made while that request is pending are kept as a draft.
-2. On success, the record is deleted, and the offline copy of `edits.json` is updated, so the note reopens
-   offline as it was.
+2. On success, the offline copy of `edits.json` is updated, and then the record is deleted, so the note reopens
+   offline as it was. When the server merged the save with someone else's, the page reads the merged result first.
+   If the copy can't be written, for example because Cache Storage is full, the record stays, with nothing left to
+   send. The tab's next save tries the copy again. Once the tab is closed, the next page that loads does, and the
+   notes list keeps trying with backoff.
 3. On a network error or a 5xx answer, the record stays, and a toast says the changes are kept on the device. The
    queue retries with backoff. It also retries when the browser reports `online` and when the live connection reopens.
 4. When the tab closes, its lock is released. The next page that opens the note sends the record first. If that
@@ -42,6 +45,8 @@ the repeat with the first result. Servers without this change ignore the field.
 - **Offline for more than 50 revisions.** The server no longer has the base, and it answers 409 `expired`. The tab
   stores its work and reloads. The load fetches the current edits, merges on the device with `merge.ts`, and sends
   the result as a new save. Where both sides changed the same item, this device's change wins, as in the server merge.
+  *Put everything back* goes the same way. If the device couldn't store the reset, a reload would lose it, so the
+  page stays, drops the reset and says so.
 - **The drawing was uploaded again with changes.** Edits refer to stroke numbers, so they can't be applied to a new
   version. The record stays, and the viewer asks what to do with it:
   - *Add my strokes here* copies only new handwriting into the new version. Moves, deletions and colour changes
@@ -83,7 +88,8 @@ page then won't go back to the list while edits are unsaved, and saving continue
 
 - Only notes opened online on this device are available offline. Opening another note offline shows a message.
 - Uploading, renaming, deleting, folders and reordering need a connection. *Put everything back as uploaded* needs earlier
-  edits to have reached the server. Once sent, the reset is kept and resent like any save.
+  edits to have reached the server. Once sent, the reset is kept and resent like any save. If it gets no answer and
+  the device has no room to keep it, it is dropped with a message.
 - Edits made in the last 350 ms before the browser process is killed can be lost. Closing a tab or hiding the page
   stores them first.
 - When several tabs closed offline, reopening the note offline shows the newest tab's edits. The others are sent,
@@ -104,6 +110,7 @@ page then won't go back to the list while edits are unsaved, and saving continue
    concepts-offline → outbox* shows the record.
 5. Go back online. Within a few seconds the stroke is on the server (`/n/<id>/edits.json`), and the record is gone.
 
-`tests/offline.py` automates this and the cases above, with Chromium through Playwright:
+`tests/offline.py` automates this and the cases above, with Chromium through Playwright. The scenarios are in
+`tests/offline_worker.py`, `tests/offline_saves.py` and `tests/offline_limits.py`. Name scenarios to run only those:
 
     npm run build && PYTHONPATH=app uv run python tests/offline.py [scenario ...]
