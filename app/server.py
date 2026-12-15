@@ -127,8 +127,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, library(ARCHIVE))
         if re.fullmatch(r'/static/(?:viewer/)?[a-z-]+\.(?:js|css)', path):
             return self.file(STATIC + path[7:])
-        if path in ('/favicon.svg', '/apple-touch-icon.png') or (PALETTE and path == '/palette.png'):
+        if path in ('/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png') or (
+            PALETTE and path == '/palette.png'
+        ):
             return self.file(f'{STATIC}{path}')
+        # The service worker lives at the root so its scope covers every page. See docs/offline.md.
+        if path == '/sw.js':
+            return self.file(f'{STATIC}/sw.js', 'text/javascript')
+        if path == '/manifest.webmanifest':
+            return self.file(f'{STATIC}/manifest.webmanifest', 'application/manifest+json')
         if path == '/healthz':
             return self.json(200, dict(ok=True))
         if path == '/api/notes':

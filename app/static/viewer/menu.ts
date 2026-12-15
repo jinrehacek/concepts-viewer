@@ -1,7 +1,7 @@
 import { view, $, manifest, archived, canvas, toast } from './boot.js';
 import { renderSections, renderFocus, togglePanel, sections } from './panels.js';
 import { dirty, draw, toWorld, sideOpen, clampZ, flyTo } from './camera.js';
-import { saves } from './persistence.js';
+import { settle } from './persistence.js';
 import { openShortcuts } from '../bridge.js';
 
 // ---- Dark paper
@@ -24,9 +24,9 @@ $('mDark').onclick = () => {
   setDark(!view.dark);
   togglePanel('menu');
 };
-// Flush an edit that is still waiting to be saved, so leaving never drops it.
+// Flush an edit that is still waiting to be saved, so leaving never drops it. Offline, it is kept on the device.
 const leaveToList = async () => {
-  if (await saves.flush()) location.assign(archived ? '/archive/' : '/');
+  if (await settle()) location.assign(archived ? '/archive/' : '/');
 };
 $('home').onclick = event => {
   event.preventDefault();

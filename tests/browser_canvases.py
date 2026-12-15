@@ -319,6 +319,25 @@ def page_colours(page, quad, index):
     return body
 
 
+def offline_paper(page, api, note):
+    """Keep placed pages and a paper change through an offline reload, then sync the change."""
+    page.context.set_offline(True)
+    open_menu_row(page, '#mPaper')
+    dialog = page.get_by_role('dialog', name='Paper')
+    dialog.get_by_role('radio', name='Ruled').click()
+    dialog.get_by_role('button', name='Close').click()
+    page.locator('#toast').filter(has_text='kept on this device').wait_for()
+    page.reload()
+    opened(page)
+    assert page.evaluate('window.__viewer.loaded') == 2
+    assert page.evaluate('window.__viewer.edits().paper.kind') == 'ruled'
+    with page.expect_response(lambda r: r.request.method == 'PUT') as response:
+        page.context.set_offline(False)
+    assert response.value.ok
+    stored = edits(api, note)
+    assert stored['paper']['kind'] == 'ruled' and len(stored['ink']) == 1
+
+
 def narrow(browser, url, note):
     """On a phone-sized screen the dialogs fit, and a stylus still writes on the paper."""
     context = browser.new_context(base_url=url, viewport=dict(width=390, height=760), device_scale_factor=2)
@@ -404,6 +423,7 @@ def exercise(browser, url, tmp):
     # Handwriting from before the pages is still there, and the paper still shows around them.
     assert page.evaluate('window.__viewer.state().ink') == 1
     assert page.evaluate('window.__viewer.edits().paper.kind') == 'square'
+    offline_paper(page, api, note)
     # Pages with no handwriting at all.
     made = api.post('/api/notes/blank', headers={'X-Concepts-Action': '1'}, data={'title': 'Only pages'}).json()
     placed = api.post(

@@ -1,4 +1,5 @@
 import type { Box, Edits, Manifest, Matrix, Profile } from './types.js';
+import { type Recovery, recover } from './recover.js';
 
 // Elements the pages are built with. The caller names the element type it expects.
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
@@ -20,10 +21,14 @@ if (!context)
   );
 const gl: WebGL2RenderingContext = context;
 
+const archived = location.pathname.startsWith('/archive/');
 let manifest!: Manifest,
   buf!: ArrayBuffer,
   edits!: Edits,
-  profile: Profile = {};
+  profile: Profile = {},
+  recovery: Recovery | null = null,
+  // The service worker answered from this device's copy: the server is out of reach.
+  offlineCopy = false;
 try {
   const [m, b, e, p] = await Promise.all([
     fetch('notes.json'),
@@ -39,8 +44,27 @@ try {
   edits = await e.json();
   // Optional, hand-written per note. See README: heading colours and section fixes.
   if (p?.ok) profile = await p.json().catch(() => ({}));
+  offlineCopy = m.headers.has('X-Concepts-Offline');
 } catch {
-  throw new Error(fail('The notes didn’t load. Check your connection and reload the page.'));
+  throw new Error(
+    fail(
+      navigator.onLine
+        ? 'The notes didn’t load. Check your connection and reload the page.'
+        : 'You’re offline, and this note hasn’t been opened on this device before. Connect and open it once to keep a copy.',
+    ),
+  );
+}
+if (!archived) {
+  // Unsaved edits from an earlier visit go out first, or are shown again when offline. See docs/offline.md.
+  recovery = await recover(manifest.id, manifest.generation || manifest.fingerprint, edits, async signal => {
+    const response = await fetch('edits.json', { cache: 'no-store', signal });
+    if (!response.ok) throw new Error();
+    // The drawing may have been replaced since this page loaded it.
+    const drawing = response.headers.get('X-Concepts-Drawing');
+    if (drawing && drawing !== (manifest.generation || manifest.fingerprint)) throw Error('replaced');
+    return response.json();
+  });
+  edits = recovery.edits;
 }
 document.title = manifest.title;
 $('name').textContent = manifest.title;
@@ -56,7 +80,6 @@ function toast(msg: string, ms = 2600) {
 // Pointers down on the canvas, by pointer id.
 const ptrs = new Map<number, { x: number; y: number }>();
 
-const archived = location.pathname.startsWith('/archive/');
 if (archived) {
   $('pick').hidden = true;
   $<HTMLAnchorElement>('home').href = '/archive/';
@@ -85,4 +108,21 @@ const view = {
   spaceHeld: false,
 };
 
-export { buf, edits, gl, canvas, manifest, $, view, calm, profile, toast, ptrs, archived, fail, statusEl };
+export {
+  buf,
+  edits,
+  gl,
+  canvas,
+  manifest,
+  $,
+  view,
+  calm,
+  profile,
+  toast,
+  ptrs,
+  archived,
+  fail,
+  statusEl,
+  recovery,
+  offlineCopy,
+};

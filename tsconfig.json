@@ -17,5 +17,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["app/static"]
+  "include": ["app/static"],
+  "exclude": ["app/static/sw.ts"]
 }
