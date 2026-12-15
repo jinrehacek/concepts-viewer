@@ -106,9 +106,10 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: uv run --no-sync python -m unittest discover -s tests
-      - run: node --test tests/queue.mjs tests/ink.mjs
+      - run: node --test tests/queue.mjs tests/ink.mjs tests/outbox.mjs
       - run: uv run --no-sync playwright install --with-deps chromium
       - run: uv run --no-sync python tests/browser.py
+      - run: uv run --no-sync python tests/offline.py
 
   docker:
     needs: changes
@@ -136,6 +137,9 @@ jobs:
           docker logs viewer
           curl -sf -o /dev/null http://127.0.0.1:8000/
           # / answers without the built browser code, so check it made it into the image
-          for f in home.js archive.js bridge.js viewer/main.js viewer-ui.js viewer-ui.css viewer.css home.css; do
+          for f in home.js archive.js bridge.js viewer/main.js viewer-ui.js viewer-ui.css viewer.css home.css pwa.js; do
             curl -sf -o /dev/null "http://127.0.0.1:8000/static/$f" || { echo "missing /static/$f"; exit 1; }
+          done
+          for f in sw.js manifest.webmanifest icon-192.png icon-512.png; do
+            curl -sf -o /dev/null "http://127.0.0.1:8000/$f" || { echo "missing /$f"; exit 1; }
           done

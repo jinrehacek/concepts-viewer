@@ -92,7 +92,12 @@ $('dup').onclick = duplicateSelection;
 $('reset').onclick = async () => {
   if (!confirm('Put everything back as uploaded? This removes your layers, moves, colours, deletions and new ink.'))
     return;
-  if (await saves.reset()) location.reload();
+  const outcome = await saves.reset();
+  if (outcome === 'sent') location.reload();
+  else if (outcome === 'waiting')
+    toast('Couldn’t put everything back: earlier changes haven’t reached the server yet. Try again online.', 8000);
+  else if (outcome === 'unkept')
+    toast('Couldn’t put everything back: the server didn’t answer, and this device has no room to keep it.', 8000);
 };
 
 $('size').onchange = () => {

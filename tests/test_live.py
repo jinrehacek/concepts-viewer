@@ -2,6 +2,7 @@ import json
 import queue
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -30,6 +31,17 @@ class LiveTest(unittest.TestCase):
 
     def join(self, generation='v1'):
         return self.enterContext(connect(self.url + generation, origin='http://' + self.host, close_timeout=1))
+
+    def seen(self, viewer):
+        """Wait until the server holds a view from this viewer. Each socket has its own thread, so frames sent on
+        different sockets can arrive in either order."""
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with live.lock:
+                if any(m['viewer'] == viewer for room in live.views.values() for m in room.values()):
+                    return
+            time.sleep(0.01)
+        self.fail(f'the server never saw {viewer}')
 
     def test_preview(self):
         a, b = self.join(), self.join()
@@ -74,6 +86,7 @@ class LiveTest(unittest.TestCase):
         for ws in a, b:
             self.assertEqual(json.loads(ws.recv(2)), {'rev': 0})
         a.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-a', secret='page-a')))
+        self.seen('tab-a')
         # A duplicated tab starts with the same id but not the page's secret. It is asked for a new id, once per view
         # it sent before the answer, and nobody sees the copy.
         for _ in range(2):
