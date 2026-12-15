@@ -10,16 +10,21 @@ const locked = (note: string, write: () => Promise<void>) =>
   navigator.locks ? navigator.locks.request(editsLock(note), write) : write();
 
 /** After a save, the offline copy of the note's edits becomes what the server now has, so reopening the note
- * offline shows it. Merged saves wait until this tab has the server's result. A copy of a later revision of the same
- * drawing stays: a resent save is answered with its first, older revision. */
+ * offline shows it. A copy of a later revision of the same drawing stays: a resent save is answered with its first,
+ * older revision. So does a copy of another drawing: a save of the old one can be answered after the copy moved on. */
 export async function cacheEdits(note: string, generation: string, state: string, rev: number) {
   if (!navigator.serviceWorker?.controller) return;
   const body = state === '{}' ? `{"rev":${rev}}` : `${state.slice(0, -1)},"rev":${rev}}`;
   try {
     const cache = await caches.open(CACHE);
     await locked(note, async () => {
-      const kept = await cache.match(`/n/${note}/edits.json`);
-      if (kept?.headers.get('X-Concepts-Drawing') === generation && ((await kept.json()).rev || 0) > rev) return;
+      const [kept, meta] = await Promise.all([
+        cache.match(`/n/${note}/edits.json`),
+        cache.match(`/n/${note}/notes.json`).then(r => r?.json()),
+      ]);
+      if (meta && String(meta.generation || meta.fingerprint) !== generation) return;
+      if (kept && kept.headers.get('X-Concepts-Drawing') !== generation) return;
+      if (kept && ((await kept.json()).rev || 0) > rev) return;
       await cache.put(
         `/n/${note}/edits.json`,
         new Response(body, {

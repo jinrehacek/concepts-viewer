@@ -25,7 +25,7 @@ import {
 } from './document.js';
 import { removedImages } from './images.js';
 import { type Kept, createSaveQueue } from './queue.js';
-import { SaveError, drainOrphans, putEdits } from './drain.js';
+import { SaveError, drainOrphans, fetchEdits, putEdits } from './drain.js';
 import { type OutboxRecord, deleteRecord, lockRecord, newId, putRecord } from './outbox.js';
 import { cacheEdits } from '../offline.js';
 import type { Recovery } from './recover.js';
@@ -169,6 +169,17 @@ const saves = createSaveQueue<string>({
   newId,
   keep,
   async acked(attempt, result) {
+    // Before the record goes: until the copy has the save, the record is what shows it offline. A merged save's
+    // result is only on the server. If it can't be read, the save is resent, with the same id, to try again.
+    if (!result.merged) await cacheEdits(manifest.id, generation, bodyOf(attempt.body), result.rev);
+    else if (navigator.serviceWorker?.controller) {
+      try {
+        const now = await fetchEdits(manifest.id, generation);
+        await cacheEdits(manifest.id, generation, JSON.stringify(now.state), now.rev);
+      } catch (error) {
+        if (error instanceof SaveError && error.retry) throw error;
+      }
+    }
     base = bodyOf(attempt.body);
     if (troubled) {
       toast('Back online. Your changes are saved.');
@@ -176,11 +187,10 @@ const saves = createSaveQueue<string>({
       drainOrphans(manifest.id);
     }
     troubled = false;
-    // Before the record goes: until the copy has the save, the record is what shows it offline.
-    if (!result.merged) await cacheEdits(manifest.id, generation, base, result.rev);
   },
   retry: (error, failures) =>
     error instanceof SaveError && error.retry ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : null,
+  refused: error => error instanceof SaveError && !error.retry,
   reload: () => refresh(),
   report(error) {
     const kind = error.message;

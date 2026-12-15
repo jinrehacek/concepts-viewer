@@ -195,14 +195,14 @@ test('a reset waits for earlier work, and is refused while that work cannot go o
   });
   queue.schedule();
   await queue.flush();
-  assert.equal(await queue.reset(), false);
+  assert.equal(await queue.reset(), 'waiting');
   assert.deepEqual(sent, [
     ['edit 1', 'id1'],
     ['edit 1', 'id1'],
   ]);
   assert.equal(kept.at(-1).attempt.body, 'edit 1', 'no reset is kept behind the unanswered save');
   up = true;
-  assert.equal(await queue.reset(), true);
+  assert.equal(await queue.reset(), 'sent');
   assert.deepEqual(sent.slice(2), [
     ['edit 1', 'id1'],
     [{}, 'id2'],
@@ -217,7 +217,7 @@ test('a reset that went out unanswered is kept and resent like any save', async 
     if (!up) throw offline();
     return { rev: rev + 1, merged: false };
   });
-  assert.equal(await queue.reset(), true, 'it may have landed, so the page reloads to show it');
+  assert.equal(await queue.reset(), 'sent', 'it may have landed, so the page reloads to show it');
   assert.deepEqual(kept.at(-1).attempt, { id: 'id1', body: {}, revision: 0, continuation: false });
   up = true;
   queue.schedule();
@@ -241,4 +241,43 @@ test('an answered save stays kept until acked settles', async () => {
   settle();
   assert.equal(await done, true);
   assert.equal(kept.at(-1).attempt, null);
+});
+
+test('a reset the server refuses is dropped', async () => {
+  const refusal = Object.assign(new Error('replaced'), { retry: false });
+  const { queue, kept } = queueWith(
+    async () => {
+      throw refusal;
+    },
+    { refused: error => error.retry === false },
+  );
+  assert.equal(await queue.reset(), 'refused');
+  assert.deepEqual(kept.at(-1), { attempt: null, draft: null, revision: 0, continuation: false });
+  assert.equal(queue.busy, false);
+});
+
+test('a save is resent with its id when acked throws', async () => {
+  const sent = [];
+  let copied = false;
+  const { queue, kept } = queueWith(
+    async (body, rev, _continuation, id) => {
+      sent.push([body, id]);
+      return { rev: 1, merged: true };
+    },
+    {
+      acked() {
+        if (!copied) throw offline();
+      },
+    },
+  );
+  queue.schedule();
+  assert.equal(await queue.flush(), false);
+  assert.equal(kept.at(-1).attempt.id, 'id1', 'kept until its result is on the device');
+  copied = true;
+  assert.equal(await queue.flush(), true);
+  assert.deepEqual(sent, [
+    ['edit 1', 'id1'],
+    ['edit 1', 'id1'],
+  ]);
+  assert.equal(queue.revision, 1);
 });

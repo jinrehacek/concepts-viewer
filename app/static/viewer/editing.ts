@@ -594,8 +594,10 @@ $('dup').onclick = duplicateSelection;
 $('reset').onclick = async () => {
   if (!confirm('Put everything back as uploaded? This removes your layers, moves, colours, deletions and new ink.'))
     return;
-  if (await saves.reset()) location.reload();
-  else toast('Couldn’t put everything back: earlier changes haven’t reached the server yet. Try again online.', 8000);
+  const outcome = await saves.reset();
+  if (outcome === 'sent') location.reload();
+  else if (outcome === 'waiting')
+    toast('Couldn’t put everything back: earlier changes haven’t reached the server yet. Try again online.', 8000);
 };
 
 export {

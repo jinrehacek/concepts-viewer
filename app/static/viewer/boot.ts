@@ -59,6 +59,9 @@ if (!archived) {
   recovery = await recover(manifest.id, manifest.generation || manifest.fingerprint, edits, async signal => {
     const response = await fetch('edits.json', { cache: 'no-store', signal });
     if (!response.ok) throw new Error();
+    // The drawing may have been replaced since this page loaded it.
+    const drawing = response.headers.get('X-Concepts-Drawing');
+    if (drawing && drawing !== (manifest.generation || manifest.fingerprint)) throw Error('replaced');
     return response.json();
   });
   edits = recovery.edits;

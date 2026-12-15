@@ -26,6 +26,14 @@ from playwright.sync_api import sync_playwright
 from test_viewer import drawing
 
 CACHE = 'concepts-offline-v1'
+# The note's live connection, which a test can keep silent so that only the code under test updates the page.
+LIVE = re.compile(r'/live(\?|$)')
+
+
+def silent(ws):
+    pass
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Reads this device's outbox of unsaved edits.
 OUTBOX = """() => window.__outbox = () => new Promise((resolve, reject) => {
@@ -799,7 +807,7 @@ def recovery_read_hangs(device, server):
     device.offline(False)
     hang_read(device, 1)
     # The live connection says nothing, so it can't bring the stroke either.
-    device.context.route_web_socket(re.compile(r'/live(\?|$)'), lambda ws: None)
+    device.context.route_web_socket(LIVE, silent)
     page = device.page(note)
     assert ink(page) == 1, 'the sent stroke is missing'
     assert page.evaluate('window.__reads') == 1
@@ -843,6 +851,106 @@ def late_old_binary(device, server):
         device.context.unroute_all(behavior='ignoreErrors')
     fresh.close()
     page.close()
+
+
+def server_errors(device, server):
+    """The server, or a proxy in front of it, answers 503. A note opened before still opens from this device's copy."""
+    note = server.upload('Proxy')
+    page = device.page(note)
+    controlled(page, note)
+    page.close()
+    device.context.route(re.compile(r'/n/'), lambda route: route.fulfill(status=503, body='Service Unavailable'))
+    try:
+        page = device.page(note)
+        assert ink(page) == 0
+    finally:
+        device.context.unroute_all(behavior='ignoreErrors')
+    page.close()
+
+
+def merged_copy(device, server):
+    """A save the server merges with another editor's. Once it is off the device, the copy has the merged result, so
+    the note reopens offline with both."""
+    device.context.route_web_socket(LIVE, silent)  # this tab doesn't hear of the other editor
+    note = server.upload('Merged')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        draw(page, 200)
+    state = server.edits(note)
+    rev = state.pop('rev')
+    server.put(note, dict(state, ink=state['ink'] + [stroke('theirs', 900)]), rev)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(note)['ink']) == 3 and outbox(page) == [], 'the merged save', page=page)
+    kept = f"() => caches.open('{CACHE}').then(c => c.match('{note}edits.json')).then(r => r.json())"
+    assert len(page.evaluate(kept)['ink']) == 3, 'the copy lacks the merged result'
+    device.offline(True)
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    assert ink(page) == 3
+    device.offline(False)
+    page.close()
+
+
+def refetch_other_drawing(device, server):
+    """Reopening sends a closed tab's stroke, and the edits read back belong to another drawing. The page keeps its
+    own drawing's edits, from the copy the send refreshed."""
+    note = server.upload('Other')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    # The first read after sending refreshes the copy. The page's own read gets another drawing's edits.
+    device.context.add_init_script("""(() => {
+      const fetch = window.fetch;
+      window.__reads = 0;
+      window.fetch = function (url, init) {
+        if (init?.cache !== 'no-store' || !String(url).endsWith('edits.json') || ++window.__reads !== 2)
+          return fetch.apply(this, arguments);
+        const headers = { 'Content-Type': 'application/json', 'X-Concepts-Drawing': 'another' };
+        return Promise.resolve(new Response('{"rev":9,"ink":[]}', { headers }));
+      };
+    })()""")
+    device.context.route_web_socket(LIVE, silent)
+    page = device.page(note)
+    assert page.evaluate('window.__reads') == 2
+    assert ink(page) == 1, "the other drawing's edits replaced this one's"
+    page.close()
+
+
+def ack_after_replace(device, server):
+    """A save of the old drawing is answered after another tab loaded the drawing that replaced it. The copy keeps
+    the new drawing's edits, so the note still opens offline."""
+    note = server.upload('AckLate')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    held = []
+    page.route('**/api/notes/*/edits', lambda route: held.append((route, route.fetch())))  # applied, answer held
+    draw(page, 300)
+    wait_until(lambda: held, 'the save to land', page=page)
+    assert server.upload('AckLate', x=40) == note
+    meta = server.call('GET', note + 'notes.json')[0]
+    generation = meta.get('generation', meta['fingerprint'])
+    copy = f"""() => caches.open('{CACHE}').then(c => c.match('{note}edits.json'))
+      .then(r => r?.headers.get('X-Concepts-Drawing') === '{generation}')"""
+    fresh = device.page(note)
+    wait_js(fresh, copy, "the new drawing's edits in the copy")
+    route, response = held[0]
+    route.fulfill(response=response)
+    wait_until(lambda: outbox(page) == [], 'the answered save to clear', page=page)
+    assert fresh.evaluate(copy), "the old drawing's edits replaced the new ones"
+    page.close()
+    device.offline(True)
+    fresh.reload()
+    fresh.wait_for_selector('#c.ready')
+    device.offline(False)
+    fresh.close()
 
 
 def deleted_note(device, server):
@@ -890,6 +998,10 @@ def main():
         offline_reset,
         recovery_read_hangs,
         late_old_binary,
+        server_errors,
+        merged_copy,
+        refetch_other_drawing,
+        ack_after_replace,
         deleted_note,
     ]
     only = set(sys.argv[1:])

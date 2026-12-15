@@ -34,10 +34,13 @@ interface SaveQueueOptions<T> {
   newId?: () => string;
   // Stores the work that isn't on the server yet, or forgets it when nothing is left. Must not throw.
   keep?: (state: Kept<T>) => unknown;
-  // The queue forgets the answered save only once this settles. Must not throw.
+  // The queue forgets the answered save only once this settles. If it throws, the save counts as unanswered and is
+  // resent with the same id, which gets the same answer.
   acked?: (attempt: Attempt<T>, result: { rev: number; merged: boolean }) => unknown;
   // Milliseconds until a failed save is tried again, or null to wait for the next edit or flush().
   retry?: (error: Error, failures: number) => number | null;
+  // Whether the server refused a save outright, so it can't have landed.
+  refused?: (error: Error) => boolean;
   reload: () => void;
   report: (error: Error) => void;
 }
@@ -54,6 +57,7 @@ export function createSaveQueue<T>({
   keep = () => {},
   acked = () => {},
   retry = () => null,
+  refused = () => false,
   reload,
   report,
 }: SaveQueueOptions<T>) {
@@ -61,7 +65,8 @@ export function createSaveQueue<T>({
     retryTimer: ReturnType<typeof setTimeout> | undefined,
     active: Promise<boolean> | null | undefined,
     resetting = false,
-    failures = 0;
+    failures = 0,
+    lastError: Error | null = null;
   const state = (draft: T | null): Kept<T> => ({ attempt, draft, revision, continuation });
   const keepDraft = () => keep(state(snapshot()));
   async function drain() {
@@ -76,12 +81,11 @@ export function createSaveQueue<T>({
             await keep(state(null));
           }
           const result = await send(attempt.body, attempt.revision, attempt.continuation, attempt.id);
-          const done = attempt;
+          await acked(attempt, result);
           revision = result.rev;
           continuation = result.merged;
           attempt = null;
           failures = 0;
-          await acked(done, result);
         }
         await keep(state(null));
         // An edit made while the record was cleared goes out in this drain too.
@@ -89,6 +93,7 @@ export function createSaveQueue<T>({
       if (continuation) reload();
       return true;
     } catch (error) {
+      lastError = error as Error;
       resetting = false;
       await (pending ? keepDraft() : keep(state(null)));
       report(error as Error);
@@ -112,14 +117,17 @@ export function createSaveQueue<T>({
     clearTimeout(timer);
     timer = setTimeout(flush, 350);
   }
-  /** Starts a reset, which needs the server: false while earlier work can't go out. Once sent, the reset is kept and
-   * resent like any save until the server answers, since it may have landed. True then, so the page can reload. */
-  async function reset() {
-    if (active && !(await active)) return false;
-    if (attempt && !(await flush())) return false;
+  /** Starts a reset, which needs the server. 'waiting' while earlier work can't go out. Once sent, the reset is kept
+   * and resent like any save until the server answers, since it may have landed: 'sent', and the page can reload.
+   * 'refused' when the server turns it down, which report() has shown. It is dropped then. */
+  async function reset(): Promise<'sent' | 'waiting' | 'refused'> {
+    if (active && !(await active)) return 'waiting';
+    if (attempt && !(await flush())) return 'waiting';
     resetting = pending = true;
-    await flush();
-    return true;
+    if ((await flush()) || !lastError || !refused(lastError) || active) return 'sent';
+    attempt = null;
+    await (pending ? keepDraft() : keep(state(null)));
+    return 'refused';
   }
   return {
     schedule,

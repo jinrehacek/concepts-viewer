@@ -156,10 +156,16 @@ async function networkFirst(event: FetchEvent) {
   const cache = await caches.open(CACHE),
     started = Date.now();
   let timer = 0;
+  // The copy can still answer until the reply's body has arrived and been stored. A body can stall too.
   const network = fetch(event.request).then(async response => {
-    clearTimeout(timer);
     stalled = false;
+    // A proxy's 502 or 503 during an outage says nothing about the note. The copy answers if there is one.
+    if (response.status >= 500) {
+      clearTimeout(timer);
+      return (await copy(cache, event.request)) || response;
+    }
     await store(cache, event.request, response.clone(), started).catch(() => {});
+    clearTimeout(timer);
     return response;
   });
   event.waitUntil(network.catch(() => {}));
