@@ -111,8 +111,12 @@ def tablet_input(page, note, api, mode):
         if (!ctx.getImageData(360, y, 1, 1).data[3]) throw Error('missing stroke during burst');
       }
     }""")
-    with page.expect_response(lambda r: r.request.method == 'PUT'):
-        page.keyboard.press('Control+z')
+    # The burst may go out in a save of its own before the undo, so wait for the undo's.
+    page.keyboard.press('Control+z')
+    for _ in range(50):
+        if len(api.get(note + 'edits.json').json()['ink']) == 3:
+            break
+        page.wait_for_timeout(100)
     assert len(api.get(note + 'edits.json').json()['ink']) == 3
     # Holding the side button mid-stroke erases, and letting go writes again.
     with page.expect_response(lambda r: r.request.method == 'PUT'):
