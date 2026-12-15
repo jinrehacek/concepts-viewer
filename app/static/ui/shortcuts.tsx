@@ -23,7 +23,11 @@ const keys: [string[], string][] = [
 export function Shortcuts() {
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    const show = () => setOpen(true);
+    const show = () => {
+      // Native popovers sit in the top layer, above any React dialog. showModal() used to hide them, so do the same.
+      for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover();
+      setOpen(true);
+    };
     addEventListener(OPEN_SHORTCUTS, show);
     return () => removeEventListener(OPEN_SHORTCUTS, show);
   }, []);

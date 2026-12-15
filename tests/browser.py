@@ -695,6 +695,16 @@ def shortcuts_dialog(page, note):
     page.get_by_role('button', name='Close').click()
     dialog.wait_for(state='detached')
     assert page.is_hidden('#menu') and page.is_visible('#view')
+    # An open popover would sit in the top layer, over the dialog. Opening the dialog closes it.
+    page.click('#pick')
+    page.click('#layersButton')
+    page.wait_for_selector('#layers:popover-open')
+    page.keyboard.press('?')
+    dialog.wait_for()
+    assert page.evaluate("!document.querySelector(':popover-open')")
+    page.keyboard.press('Escape')
+    dialog.wait_for(state='detached')
+    page.click('#done')
 
 
 def exercise(browser, url):
