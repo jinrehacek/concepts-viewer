@@ -89,7 +89,6 @@ async function mergeOnto(record: OutboxRecord, mine: string, signal?: AbortSigna
 /** Sends everything in a record, updating it in place and on disk after each step, then deletes it. Aborting the
  * signal stops it as if the connection had dropped. */
 export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
-  let sent = false;
   for (;;) {
     const attempt = record.attempt;
     if (attempt) {
@@ -104,10 +103,10 @@ export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
       }
       Object.assign(record, { attempt: null, base: attempt.body, rev: result.rev, continuation: result.merged });
       await putRecord(record);
-      sent = true;
     } else if (record.draft !== null) await mergeOnto(record, record.draft, signal);
     else {
-      if (sent) await refreshCopy(record, signal);
+      // Tabs delete their records once nothing is left to send. One that remains empty is waiting for its copy.
+      await refreshCopy(record, signal);
       return deleteRecord(record.key);
     }
   }
@@ -116,12 +115,18 @@ export async function drainRecord(record: OutboxRecord, signal?: AbortSignal) {
 // The offline copy of the note's edits still predates what was just sent, and with the record gone nothing else on
 // this device would show the sent work offline. The answer to a save may be older than the server's edits, after a
 // merge or a resend, so the copy is the server's edits now. Failing that, the record's state, unless the copy is newer.
+// A merged result is only on the server, so the record stays until it can be read.
 async function refreshCopy(record: OutboxRecord, signal?: AbortSignal) {
   try {
     const { rev, state } = await fetchEdits(record.note, record.generation, signal);
     return cacheEdits(record.note, record.generation, JSON.stringify(state), rev);
-  } catch {}
-  if (!record.continuation) await cacheEdits(record.note, record.generation, record.base, record.rev);
+  } catch (error) {
+    if (record.continuation) {
+      if (error instanceof SaveError && error.retry) throw error;
+      return;
+    }
+  }
+  await cacheEdits(record.note, record.generation, record.base, record.rev);
 }
 
 /** Sends the records of closed tabs. Stops at the first sign of being offline. Records the server refuses for

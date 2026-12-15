@@ -953,6 +953,30 @@ def ack_after_replace(device, server):
     fresh.close()
 
 
+def merged_orphan(device, server):
+    """The notes list sends a closed tab's stroke, the server merges it with another editor's, and reading the result
+    back never returns. The record stays until a later try reads it, so the copy ends up with both strokes."""
+    note = server.upload('MergedOrphan')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    device.offline(False)
+    state = server.edits(note)
+    rev = state.pop('rev', 0)
+    server.put(note, dict(state, ink=state.get('ink', []) + [stroke('theirs', 900)]), rev)
+    hang_read(device, 1)
+    home = device.page('/')
+    wait_until(lambda: len(server.edits(note)['ink']) == 2, 'the merged save', page=home)
+    wait_until(lambda: outbox(home) == [], 'a later try to read the merged result', seconds=45, page=home)
+    kept = f"() => caches.open('{CACHE}').then(c => c.match('{note}edits.json')).then(r => r.json())"
+    assert len(home.evaluate(kept).get('ink', [])) == 2, 'the copy lacks the merged result'
+    home.close()
+
+
 def deleted_note(device, server):
     """Deleting a note removes this device's copy the next time the notes list loads."""
     note = server.upload('Deleted')
@@ -1002,6 +1026,7 @@ def main():
         merged_copy,
         refetch_other_drawing,
         ack_after_replace,
+        merged_orphan,
         deleted_note,
     ]
     only = set(sys.argv[1:])
