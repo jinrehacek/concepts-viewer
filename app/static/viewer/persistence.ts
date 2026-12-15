@@ -1,5 +1,5 @@
 import { names, imported } from './layers.js';
-import { manifest, view, edits, toast, archived } from './boot.js';
+import { manifest, view, edits, toast, archived, recovery, offlineCopy } from './boot.js';
 import {
   replaySource,
   replayOrder,
@@ -24,8 +24,12 @@ import {
   recolored,
 } from './document.js';
 import { removedImages } from './images.js';
-import { createSaveQueue } from './queue.js';
-import type { InkRecord, Matrix } from './types.js';
+import { type Kept, createSaveQueue } from './queue.js';
+import { SaveError, drainOrphans, putEdits } from './drain.js';
+import { type OutboxRecord, deleteRecord, lockRecord, newId, putRecord } from './outbox.js';
+import { cacheEdits } from '../offline.js';
+import type { Recovery } from './recover.js';
+import type { Edits, InkRecord, Matrix } from './types.js';
 
 const REJOIN = 'concepts-rejoin';
 let refresh: () => void;
@@ -93,37 +97,127 @@ const snapshot = () => {
   };
 };
 
-async function sendEdits(body: object, revision: number, continuation: boolean) {
-  const response = await fetch('/api/notes/' + manifest.id + '/edits', {
-    method: 'PUT',
-    headers: {
-      'X-Concepts-Action': '1',
-      'Content-Type': 'application/json',
-      'X-Edits-Rev': String(revision),
-      'X-Concepts-Drawing': manifest.generation || manifest.fingerprint,
-      'X-Edits-Continuation': continuation ? '1' : '0',
-    },
-    body: JSON.stringify(body),
-  });
-  if (response.status === 409) throw new Error((await response.json()).error);
-  if (!response.ok) throw new Error('failed');
-  return response.json();
-}
+// ---- Saving. Unsaved work is kept on this device until the server has it. See docs/offline.md.
+const generation = manifest.generation || manifest.fingerprint;
+// Archived notes are read-only and skip recovery.
+const outbox: Recovery = recovery || {
+  edits,
+  key: '',
+  release: null,
+  base: '{}',
+  continuation: false,
+  attempt: null,
+  pending: false,
+  stuck: [],
+};
+let base = outbox.base,
+  release = outbox.release,
+  // The device couldn't store unsaved work, so closing the tab would lose it.
+  unkept = false,
+  troubled = false;
 
-const saves = createSaveQueue({
+async function keep({ attempt, draft, revision, continuation }: Kept<string>) {
+  try {
+    if (!attempt && !draft) {
+      if (release) await deleteRecord(outbox.key);
+      release?.();
+      release = null;
+    } else {
+      if (!release) {
+        release = await lockRecord(outbox.key, true);
+        // Ask the browser not to evict what this device now holds alone. Usually granted without a prompt.
+        navigator.storage?.persist?.().catch(() => {});
+      }
+      const record: OutboxRecord = {
+        key: outbox.key,
+        note: manifest.id,
+        generation,
+        rev: revision,
+        continuation,
+        base,
+        attempt: attempt && { ...attempt, body: bodyOf(attempt.body) },
+        draft,
+        updated: 0,
+      };
+      await putRecord(record);
+    }
+    unkept = false;
+  } catch (error) {
+    console.error(error);
+    if (!unkept) toast('This device couldn’t keep your changes, maybe because its storage is full.', 8000);
+    unkept = true;
+  }
+}
+const bodyOf = (body: string | Record<string, never>) => (typeof body === 'string' ? body : '{}');
+
+const saves = createSaveQueue<string>({
   revision: edits.rev || 0,
-  snapshot,
-  send: sendEdits,
+  continuation: outbox.continuation,
+  attempt: outbox.attempt,
+  pending: outbox.pending,
+  snapshot: () => JSON.stringify(snapshot()),
+  send: (body, revision, continuation, id) =>
+    putEdits(manifest.id, generation, { id, body: bodyOf(body), revision, continuation }),
+  newId,
+  keep,
+  acked(attempt, result) {
+    base = bodyOf(attempt.body);
+    if (!result.merged) cacheEdits(manifest.id, generation, base, result.rev);
+    if (troubled) toast('Back online. Your changes are saved.');
+    troubled = false;
+  },
+  retry: (error, failures) =>
+    error instanceof SaveError && error.retry ? Math.min(30000, 1000 * 2 ** Math.min(failures - 1, 5)) : null,
   reload: () => refresh(),
   report(error) {
-    if (error.message === 'replaced') toast('This drawing was replaced. Reload before editing again.', 8000);
-    else if (error.message === 'expired')
+    const kind = error.message;
+    if (kind === 'expired') {
+      // The server no longer has the revision these edits start from. The next load merges them on this device.
+      if (!unkept) return reloadMerged();
       toast('This tab is too far behind to merge. Your last changes are unsaved.', 8000);
-    else toast('Changes were not saved. Check your connection and try again.');
+    } else if (kind === 'replaced')
+      toast('This drawing was replaced. Reload to choose what to do with your changes.', 8000);
+    else if (kind === 'gone') toast('This note was deleted, so your changes can’t be saved.', 8000);
+    else if (kind === 'rejected') toast('The server refused these changes. Reload to download them.', 8000);
+    else if (!troubled)
+      toast(
+        unkept
+          ? 'Offline. Keep this page open until you reconnect, or your changes are lost.'
+          : 'Offline. Your changes are kept on this device and sync when you reconnect.',
+        6000,
+      );
+    troubled = true;
   },
 });
 const save = () => {
   if (!archived) saves.schedule();
 };
+/** Saved, or safely stored on this device: the page may close. */
+const settle = async () => (await saves.flush()) || !unkept;
+/** This tab now matches the server's edits at state.rev. */
+function adoptRemote(state: Edits & { rev: number }) {
+  saves.adopt(state.rev);
+  const { rev, ...rest } = state;
+  base = JSON.stringify(rest);
+  cacheEdits(manifest.id, generation, base, rev);
+}
+if (!archived) {
+  // Leaving or hiding the page stores what isn't saved yet, then tries to send it.
+  addEventListener('pagehide', () => saves.keepNow());
+  addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      saves.keepNow();
+      saves.flush();
+    }
+  });
+  const reconnect = () => {
+    saves.flush();
+    drainOrphans(manifest.id);
+  };
+  addEventListener('online', reconnect);
+  if (offlineCopy) toast('Offline. Showing the copy on this device. Changes sync when you reconnect.', 6000);
+  // Work left by earlier tabs that couldn't go out while the page loaded. Recovered work goes out now too.
+  setTimeout(reconnect, 1000);
+}
 
-export { saves, save, isIdentity, snapshot, REJOIN, rememberInk, onMerge, reloadMerged, inkOf };
+export { saves, save, settle, adoptRemote, isIdentity, snapshot, REJOIN, rememberInk, onMerge, reloadMerged, inkOf };

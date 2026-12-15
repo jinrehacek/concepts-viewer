@@ -1,0 +1,93 @@
+// Before the note is drawn: send what earlier visits left unsaved, or, offline, pick up where the last one stopped.
+import { type Attempt, type OutboxRecord, claimOrphans, deleteRecord, latest, newId } from './outbox.js';
+import { SaveError, drainRecord } from './drain.js';
+import type { Edits } from './types.js';
+
+export interface Recovery {
+  edits: Edits;
+  // This tab's outbox record, and the lock on it when the tab took over a record left offline.
+  key: string;
+  release: (() => void) | null;
+  base: string;
+  continuation: boolean;
+  attempt: Attempt | null;
+  pending: boolean;
+  // Unsaved work this drawing can't take: made on an earlier version, or refused by the server.
+  stuck: OutboxRecord[];
+}
+
+const WAIT = 4000;
+const strip = ({ rev: _, ...state }: Edits) => JSON.stringify(state);
+
+export async function recover(note: string, generation: string, edits: Edits, refetch: () => Promise<Edits>) {
+  const fresh: Recovery = {
+    edits,
+    key: `${note}/${newId()}`,
+    release: null,
+    base: strip(edits),
+    continuation: false,
+    attempt: null,
+    pending: false,
+    stuck: [],
+  };
+  const claimed: Awaited<ReturnType<typeof claimOrphans>> = await claimOrphans(note).catch(() => []);
+  if (!claimed.length) return fresh;
+  const left: typeof claimed = [];
+  let reachable = true,
+    sent = 0;
+  const work = (async () => {
+    for (const item of claimed) {
+      const { record, release } = item;
+      if (record.generation !== generation) {
+        fresh.stuck.push(record);
+        release();
+        continue;
+      }
+      try {
+        if (!reachable) throw new SaveError('offline', true);
+        await drainRecord(record);
+        sent++;
+        release();
+      } catch (error) {
+        const kind = error instanceof SaveError ? error : new SaveError('offline', true);
+        if (kind.retry) {
+          reachable = false;
+          left.push(item);
+          continue;
+        }
+        release();
+        if (kind.message === 'gone') await deleteRecord(record.key).catch(() => {});
+        else fresh.stuck.push(record);
+      }
+    }
+  })();
+  // A hanging connection mustn't keep the note from opening. Whatever is still being sent arrives through the
+  // live connection like another editor's save.
+  const late = await Promise.race([work.then(() => false), new Promise(r => setTimeout(r, WAIT, true))]);
+  if (late) {
+    work.then(() => {
+      for (const { release } of left) release();
+    });
+    return fresh;
+  }
+  if (sent) {
+    try {
+      fresh.edits = await refetch();
+      fresh.base = strip(fresh.edits);
+    } catch {}
+  }
+  if (!left.length) return fresh;
+  // Offline: show the newest record's edits and carry on from it. Older ones wait for the connection.
+  const { record, release } = left.pop()!;
+  for (const other of left) other.release();
+  return {
+    ...fresh,
+    edits: { ...JSON.parse(latest(record)), rev: record.rev },
+    key: record.key,
+    release,
+    base: record.base,
+    continuation: record.continuation,
+    attempt: record.attempt,
+    pending: record.draft !== null,
+  };
+}

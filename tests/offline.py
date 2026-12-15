@@ -1,0 +1,498 @@
+"""Offline use in a real browser: the service worker, the outbox of unsaved edits and reconnecting.
+
+Starts the server as a subprocess (`python app/server.py`), so it runs against either server implementation, and
+can stop and restart it on the same port. Each scenario gets its own browser profile, which is kept across
+"closing the browser" by reopening a persistent context on the same folder. Run after `npm run build`:
+
+    PYTHONPATH=app uv run python tests/offline.py
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+from test_viewer import drawing
+
+CACHE = 'concepts-offline-v1'
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Reads this device's outbox of unsaved edits.
+OUTBOX = """() => window.__outbox = () => new Promise((resolve, reject) => {
+  const open = indexedDB.open('concepts-offline', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('outbox', {keyPath: 'key'});
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const get = open.result.transaction('outbox').objectStore('outbox').getAll();
+    get.onsuccess = () => { open.result.close(); resolve(get.result); };
+  };
+})"""
+
+
+class Server:
+    def __init__(self):
+        self.data = tempfile.mkdtemp()
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            self.port = s.getsockname()[1]
+        self.url = f'http://127.0.0.1:{self.port}'
+        self.process = None
+        self.start()
+
+    def start(self):
+        env = dict(os.environ, PORT=str(self.port), DATA_DIR=self.data, SHOW_PALETTE='0')
+        self.process = subprocess.Popen(
+            [sys.executable, 'app/server.py'], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(self.url + '/healthz', timeout=1)
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError('server did not start')
+
+    def stop(self):
+        self.process.terminate()
+        self.process.wait(10)
+
+    def call(self, method, path, body=None, headers=None):
+        data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
+        request = urllib.request.Request(
+            self.url + path, data=data, method=method, headers={'X-Concepts-Action': '1', **(headers or {})}
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response), dict(response.headers)
+
+    def upload(self, name, x=10):
+        return self.call('POST', '/api/notes', drawing(x), {'X-Filename': name + '.concepts'})[0]['url']
+
+    def edits(self, note):
+        return self.call('GET', note + 'edits.json')[0]
+
+    def put(self, note, state, rev):
+        meta = self.call('GET', note + 'notes.json')[0]
+        headers = {
+            'X-Edits-Rev': str(rev),
+            'X-Concepts-Drawing': meta.get('generation', meta['fingerprint']),
+            'Content-Type': 'application/json',
+        }
+        return self.call('PUT', f'/api/notes/{meta["id"]}/edits', state, headers)[0]
+
+
+def stroke(sid, x):
+    return dict(id=sid, p=[x, 0, x + 5, 5], w=1, c=0xFF000000, t=0)
+
+
+def wait_until(check, what, seconds=15, page=None):
+    """Polls check(). Pass the page when a route handler must run meanwhile: the sync API only dispatches
+    events inside its own calls."""
+    end = time.time() + seconds
+    while time.time() < end:
+        value = check()
+        if value:
+            return value
+        if page:
+            page.wait_for_timeout(100)
+        else:
+            time.sleep(0.1)
+    raise AssertionError(f'timed out waiting for {what}')
+
+
+class Device:
+    """One browser profile. reopen() is closing the browser and starting it again."""
+
+    def __init__(self, pw, server):
+        self.pw, self.server, self.profile, self.context = pw, server, tempfile.mkdtemp(), None
+        self.errors, self.log = [], []
+        self.reopen()
+
+    def reopen(self, offline=False):
+        if self.context:
+            self.context.close()
+        self.context = self.pw.chromium.launch_persistent_context(
+            self.profile,
+            base_url=self.server.url,
+            executable_path=os.getenv('CHROMIUM'),
+            args=['--enable-unsafe-swiftshader'],
+            viewport=dict(width=1100, height=760),
+        )
+        self.context.add_init_script(f'({OUTBOX})()')
+        self.context.set_offline(offline)
+        for page in self.context.pages:
+            page.close()
+        return self
+
+    def page(self, path, offline_copy=None):
+        page = self.context.new_page()
+        page.set_default_timeout(10000)
+        page.on('pageerror', lambda error: self.errors.append(str(error)))
+        page.on('console', lambda m: self.log.append(m.text))
+        page.on('requestfailed', lambda r: self.log.append('failed ' + r.url))
+        page.goto(path)
+        page.wait_for_selector('#c.ready' if path.startswith('/n/') else 'h1')
+        if offline_copy is not None:
+            assert page.evaluate("document.getElementById('toast').textContent.includes('Offline')") == offline_copy
+        return page
+
+    def offline(self, on):
+        self.context.set_offline(on)
+
+    def close(self):
+        self.context.close()
+        assert not self.errors, self.errors
+
+
+def controlled(page, note):
+    """The worker controls the page and has kept everything the page loaded, as a reader would wait for."""
+    page.wait_for_function('() => navigator.serviceWorker.controller !== null')
+    page.wait_for_function(
+        f"""async () => {{
+          const cache = await caches.open('{CACHE}');
+          const urls = [location.href, ...performance.getEntriesByType('resource').map(e => e.name)]
+            .filter(u => u.startsWith(location.origin) && !u.includes('/live') && !u.includes('/api/notes/'));
+          const hits = await Promise.all(urls.map(u => cache.match(u, {{ignoreVary: true}})));
+          return hits.every(Boolean) && (await cache.match('{note}notes.bin'));
+        }}"""
+    )
+
+
+def edit(page):
+    page.click('#pick')
+    page.click('[data-tool=pen]')
+
+
+def draw(page, y, x0=300, x1=500):
+    page.mouse.move(x0, y)
+    page.mouse.down()
+    page.mouse.move(x1, y, steps=6)
+    page.mouse.up()
+
+
+def ink(page):
+    return page.evaluate('window.__viewer.state().ink')
+
+
+def outbox(page):
+    return page.evaluate('window.__outbox()')
+
+
+def kept_strokes(page):
+    """Strokes in the newest unsaved state of each outbox record."""
+    counts = []
+    for record in outbox(page):
+        state = record['draft'] or (record['attempt'] or {}).get('body') or record['base']
+        counts.append(len(json.loads(state).get('ink', [])))
+    return counts
+
+
+def installable(device, server):
+    page = device.page('/')
+    cdp = device.context.new_cdp_session(page)
+    page.wait_for_function('() => navigator.serviceWorker.controller !== null')
+    assert cdp.send('Page.getInstallabilityErrors')['installabilityErrors'] == []
+    with urllib.request.urlopen(server.url + '/sw.js') as response:
+        assert response.headers['Content-Type'].startswith('text/javascript')
+    with urllib.request.urlopen(server.url + '/manifest.webmanifest') as response:
+        assert response.headers['Content-Type'] == 'application/manifest+json'
+        assert json.load(response)['start_url'] == '/'
+    page.close()
+
+
+def reopen_offline(device, server):
+    """Read and write offline, close the browser, reopen it offline, then reconnect from the notes list."""
+    note = server.upload('Offline')
+    page = device.page(note, offline_copy=False)
+    controlled(page, note)
+    page.goto('/')  # the notes list is kept too
+    page.wait_for_selector('#list a')
+    device.offline(True)
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    assert page.evaluate("document.getElementById('toast').textContent.includes('Offline')")
+    edit(page)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the stroke kept on the device')
+    device.reopen(offline=True)
+    page = device.page(note, offline_copy=True)
+    assert ink(page) == 1, 'the stroke drawn offline is back after closing the browser'
+    edit(page)
+    draw(page, 360)
+    wait_until(lambda: kept_strokes(page) == [2], 'both strokes kept')
+    page.click('#done')
+    page.click('#home')  # leaving offline works once the edits are kept
+    page.wait_for_selector('#list a')
+    # Closing the first browser can flush its save on the way out. Nothing may arrive twice either way.
+    device.offline(False)
+    page.evaluate("dispatchEvent(new Event('online'))")
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 2, 'the list page to send the kept strokes')
+    assert len({i['id'] for i in server.edits(note)['ink']}) == 2
+    wait_until(lambda: outbox(page) == [], 'the outbox to empty')
+    page.close()
+
+
+def stale_copy(device, server):
+    """Saves made online update the offline copy, so reopening offline shows them."""
+    note = server.upload('Stale')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    for y in (200, 260, 320):
+        with page.expect_response(lambda r: r.request.method == 'PUT'):
+            draw(page, y)
+    device.offline(True)
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    assert ink(page) == 3
+    device.offline(False)
+    page.close()
+
+
+def remote_while_offline(device, server):
+    """Another editor saves while this device is offline. Both survive, and this tab updates in place."""
+    note = server.upload('Remote')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        draw(page, 200)
+    page.evaluate('window.keep = window.__viewer')
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [2], 'the offline stroke kept')
+    state = server.edits(note)
+    rev = state.pop('rev')
+    server.put(note, dict(state, ink=state['ink'] + [stroke('theirs', 900)]), rev)
+    device.offline(False)
+    page.evaluate("dispatchEvent(new Event('online'))")
+    wait_until(lambda: len(server.edits(note)['ink']) == 3, 'the merge on the server')
+    page.wait_for_function('() => window.__viewer.state().ink === 3')
+    assert page.evaluate('window.keep === window.__viewer'), 'the tab reloaded'
+    page.close()
+
+
+def history_expired(device, server):
+    """Offline for longer than the server keeps history: the edits merge on this device after a reload."""
+    note = server.upload('Expired')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    state, rev = {'ink': []}, 0
+    for k in range(55):  # more than edits.KEEP_REVISIONS
+        state['ink'].append(stroke(f'r{k}', 600 + k))
+        rev = server.put(note, state, rev)['rev']
+    device.offline(False)
+    page.evaluate("dispatchEvent(new Event('online'))")
+    wait_until(lambda: len(server.edits(note)['ink']) == 56, 'the device-side merge')
+    page.wait_for_selector('#c.ready')
+    page.wait_for_function('() => window.__viewer?.state().ink === 56')
+    wait_until(lambda: outbox(page) == [], 'the outbox to empty')
+    page.close()
+
+
+def lost_answer(device, server):
+    """A save reaches the server but its answer is lost, then the stroke is undone. The stroke stays gone."""
+    note = server.upload('Lost')
+    page = device.page(note)
+    edit(page)
+    blocked = {'first': True}
+
+    def lose(route):
+        if blocked['first']:
+            blocked['first'] = False
+            route.fetch()  # the server applies it
+        route.abort()
+
+    page.route('**/api/notes/*/edits', lose)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the first save to land', page=page)
+    page.keyboard.press('Control+z')
+    wait_until(lambda: kept_strokes(page) == [0], 'the undo kept behind the unanswered save')
+    page.unroute('**/api/notes/*/edits')
+    with page.expect_response(lambda r: r.request.method == 'PUT' and r.ok, timeout=20000):
+        page.evaluate("dispatchEvent(new Event('online'))")
+    wait_until(lambda: server.edits(note).get('ink') == [] and outbox(page) == [], 'the undo to be saved')
+    assert server.edits(note)['rev'] == 2, 'the resent save was applied twice'
+    page.close()
+
+
+def crash_mid_save(device, server):
+    """The tab dies while a save hangs, with a newer stroke not yet sent. Reopening sends both, once."""
+    note = server.upload('Crash')
+    page = device.page(note)
+    edit(page)
+
+    def hang(route):
+        route.fetch()  # applied, but the answer never arrives
+
+    page.route('**/api/notes/*/edits', hang)
+    draw(page, 300)
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the first save to land', page=page)
+    draw(page, 360)
+    wait_until(lambda: kept_strokes(page) == [2], 'the second stroke kept while the save hangs')
+    device.context.new_cdp_session(page).send('Page.crash')
+    page = device.page(note)
+    wait_until(lambda: len(server.edits(note)['ink']) == 2, 'the reopened page to send the kept work')
+    page.wait_for_function('() => window.__viewer.state().ink === 2')
+    assert server.edits(note)['rev'] == 2
+    wait_until(lambda: outbox(page) == [], 'the outbox to empty')
+    page.close()
+
+
+def two_tabs(device, server):
+    """Two tabs write offline and both close. Neither overwrites the other."""
+    note = server.upload('Tabs')
+    first = device.page(note)
+    controlled(first, note)
+    device.offline(True)
+    second = device.page(note)
+    for page, y in ((first, 250), (second, 400)):
+        edit(page)
+        draw(page, y)
+    wait_until(lambda: sorted(kept_strokes(first)) == [1, 1], 'two separate records')
+    device.reopen(offline=False)
+    page = device.page(note)
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 2, 'both tabs’ strokes')
+    page.wait_for_function('() => window.__viewer.state().ink === 2')
+    page.close()
+
+
+def server_restart(device, server):
+    """The server goes away mid-session and comes back on the same address: saves resume by themselves."""
+    note = server.upload('Restart')
+    page = device.page(note)
+    edit(page)
+    server.stop()
+    draw(page, 300)
+    page.wait_for_function("() => document.getElementById('toast').textContent.includes('Offline')")
+    server.start()
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the save after the restart', 40)
+    page.wait_for_function("() => document.getElementById('toast').textContent.includes('Back online')")
+    page.close()
+
+
+def replaced_while_offline(device, server):
+    """The drawing is uploaded again with changes while strokes wait offline. The reader can carry them over."""
+    note = server.upload('Replaced')
+    page = device.page(note)
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    wait_until(lambda: kept_strokes(page) == [1], 'the offline stroke kept')
+    page.close()
+    assert server.upload('Replaced', x=40) == note
+    device.offline(False)
+    page = device.page(note)
+    dialog = page.get_by_role('dialog')
+    dialog.wait_for()
+    assert '1 new stroke' in dialog.inner_text()
+    with page.expect_response(lambda r: r.request.method == 'PUT'):
+        dialog.get_by_role('button', name='Add my strokes here').click()
+    assert len(server.edits(note)['ink']) == 1
+    wait_until(lambda: outbox(page) == [], 'the outbox to empty')
+    page.reload()
+    page.wait_for_selector('#c.ready')
+    assert not page.get_by_role('dialog').count()
+    page.close()
+
+
+def storage_full(device, server):
+    """The device can't store unsaved work. The reader is told, can't leave offline, and saving resumes online."""
+    note = server.upload('Full')
+    page = device.context.new_page()
+    page.add_init_script("""(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (window.full) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        return put.apply(this, args);
+      };
+    })()""")
+    page.add_init_script('window.full = true')
+    page.goto(note)
+    page.wait_for_selector('#c.ready')
+    controlled(page, note)
+    edit(page)
+    device.offline(True)
+    draw(page, 300)
+    page.wait_for_function("() => document.getElementById('toast').textContent.includes('couldn’t keep')")
+    page.click('#done')
+    page.click('#home')
+    page.wait_for_timeout(500)
+    assert page.url.endswith(note), 'left the page with changes it couldn’t keep'
+    assert outbox(page) == []
+    device.offline(False)
+    page.evaluate("dispatchEvent(new Event('online'))")
+    wait_until(lambda: len(server.edits(note).get('ink', [])) == 1, 'the save once online')
+    page.close()
+
+
+def deleted_note(device, server):
+    """Deleting a note removes this device's copy the next time the notes list loads."""
+    note = server.upload('Deleted')
+    page = device.page(note)
+    controlled(page, note)
+    ident = note.split('/')[2]
+    server.call('DELETE', f'/api/notes/{ident}')
+    page.goto('/')
+    page.wait_for_selector('#list a')
+    page.wait_for_function(
+        f"() => caches.open('{CACHE}').then(c => c.keys()).then(keys => !keys.some(r => r.url.includes('{ident}')))"
+    )
+    page.close()
+
+
+def main():
+    server = Server()
+    scenarios = [
+        installable,
+        reopen_offline,
+        stale_copy,
+        remote_while_offline,
+        history_expired,
+        lost_answer,
+        crash_mid_save,
+        two_tabs,
+        server_restart,
+        replaced_while_offline,
+        storage_full,
+        deleted_note,
+    ]
+    only = set(sys.argv[1:])
+    try:
+        with sync_playwright() as pw:
+            for scenario in scenarios:
+                if only and scenario.__name__ not in only:
+                    continue
+                device = Device(pw, server)
+                try:
+                    scenario(device, server)
+                except BaseException:
+                    # What the pages said, and what they show, help more than the timeout.
+                    for page in device.context.pages:
+                        print(page.url, page.evaluate("document.getElementById('status')?.textContent"))
+                    print('\n'.join(line for line in device.log if 'GL Driver' not in line)[-4000:])
+                    raise
+                finally:
+                    device.close()
+                print('ok', scenario.__name__, flush=True)
+    finally:
+        server.stop()
+    print('Offline passed: install, reopen offline, merges, lost answers, crashes, two tabs, restarts, replacement.')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except urllib.error.HTTPError as error:
+        print(error.read().decode(), file=sys.stderr)
+        raise
