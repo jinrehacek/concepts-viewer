@@ -79,8 +79,10 @@ def create_blank(title):
             stats=dict(strokes=0, points=0, images=0, skipped=0, pdfPages=0, pdfMissing=0, hiddenLayers=0),
         )
         write_json(f'{note}/notes.json', meta)
+        storage.sync_tree(note)
         with build_lock:
             os.rename(note, f'{storage.NOTES}/{ident}')
+            storage.sync_dir(storage.NOTES)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return dict(id=ident, url=f'/n/{ident}/', title=title)
@@ -270,6 +272,7 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
                     raise CanvasError('A page of this PDF couldn’t be drawn.') from None
             finally:
                 doc.close()
+            storage.sync_tree(work)
             added = []
             for name, page, (w, h), (left, top) in zip(
                 names, chosen, sizes, layout(sizes, x, y, gap, direction), strict=True
@@ -287,6 +290,7 @@ def place_pdf(ident, path, pages, x, y, gap, direction='down'):
                         page=page,
                     )
                 )
+            storage.sync_dir(f'{note}/images')
             if not any(layer['id'] == PDF_LAYER['id'] for layer in meta['layers']):
                 meta['layers'].append(dict(PDF_LAYER, start=meta['stats']['strokes'], count=0))
             meta['images'].extend(added)

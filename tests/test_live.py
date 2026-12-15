@@ -1,8 +1,6 @@
+import asyncio
 import json
-import queue
 import tempfile
-import threading
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,36 +10,23 @@ from websockets.sync.client import connect
 
 import live
 import server
+import storage
 
 
 class LiveTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.enterContext(patch.object(server, 'NOTES', tmp.name))
+        self.enterContext(patch.object(storage, 'NOTES', tmp.name))
         ident = 'a' * 32
         self.note = Path(tmp.name, ident)
         self.note.mkdir()
         (self.note / 'notes.json').write_text('{"generation":"v1"}')
-        http = self.enterContext(server.ThreadingHTTPServer(('127.0.0.1', 0), server.Handler))
-        threading.Thread(target=http.serve_forever, daemon=True).start()
-        self.addCleanup(http.shutdown)
-        self.host = f'127.0.0.1:{http.server_port}'
+        self.host = self.enterContext(server.running()).removeprefix('http://')
         self.url = f'ws://{self.host}/n/{ident}/live?drawing='
 
     def join(self, generation='v1'):
         return self.enterContext(connect(self.url + generation, origin='http://' + self.host, close_timeout=1))
-
-    def seen(self, viewer):
-        """Wait until the server holds a view from this viewer. Each socket has its own thread, so frames sent on
-        different sockets can arrive in either order."""
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline:
-            with live.lock:
-                if any(m['viewer'] == viewer for room in live.views.values() for m in room.values()):
-                    return
-            time.sleep(0.01)
-        self.fail(f'the server never saw {viewer}')
 
     def test_preview(self):
         a, b = self.join(), self.join()
@@ -86,7 +71,9 @@ class LiveTest(unittest.TestCase):
         for ws in a, b:
             self.assertEqual(json.loads(ws.recv(2)), {'rev': 0})
         a.send(json.dumps(dict(view=[0, 0, 10, 10], viewer='tab-a', secret='page-a')))
-        self.seen('tab-a')
+        # A's frames are handled in order, so once B sees A's ink, the server holds A's view and A owns the id.
+        a.send(json.dumps(dict(key='barrier', p=[0, 0], w=1, c=0)))
+        self.assertEqual(json.loads(b.recv(2))['key'], 'barrier')
         # A duplicated tab starts with the same id but not the page's secret. It is asked for a new id, once per view
         # it sent before the answer, and nobody sees the copy.
         for _ in range(2):
@@ -116,14 +103,50 @@ class LiveTest(unittest.TestCase):
         self.assertTrue(json.loads(c.recv(2))['left'])
 
     def test_views_never_disconnect(self):
-        room, outbox = ('note', 'v1'), queue.Queue(maxsize=64)
-        reader = type('Socket', (), {'socket': None})()
-        with patch.dict(live.rooms, {room: {reader: outbox}}), patch.dict(live.views, {room: {reader: {}}}):
-            for n in range(200):
-                live.publish(room, dict(peer='p', view=[n, 0, 1, 1], viewer='v'))
-            live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
-        self.assertEqual(outbox.qsize(), 34)  # 33 views, then the ink
-        self.assertIn('key', json.loads(list(outbox.queue)[-1]))
+        async def flood():
+            stalled = []
+            outbox = live.Outbox(lambda: stalled.append(True))
+            room, reader = ('note', 'v1'), object()
+            with patch.dict(live.rooms, {room: {reader: outbox}}), patch.dict(live.views, {room: {reader: {}}}):
+                for n in range(200):
+                    live.publish(room, dict(peer='p', view=[n, 0, 1, 1], viewer='v'))
+                live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
+                self.assertEqual(len(outbox.items), 34)  # 33 views, then the ink
+                self.assertIn('key', json.loads(outbox.items[-1]))
+                self.assertFalse(stalled)
+                for _ in range(31):
+                    live.publish(room, dict(peer='p', key='k', p=[0, 0], w=1, c=0))
+                self.assertEqual((len(outbox.items), len(stalled)), (64, 1))
+
+        asyncio.run(flood())
+
+    def test_dropped_while_joining_stays_out(self):
+        async def race():
+            room = str(self.note), 'v1'
+            for leave_first in True, False:
+                ws = live.Live()
+                ws.room, ws.peer, ws.outbox = room, 'p', live.Outbox(lambda: None)
+                if leave_first:  # dropped while join() waited for the save lock
+                    ws.leave()
+                live.join(room, ws, ws.outbox, str(self.note), 'v1')
+                ws.leave()
+                self.assertNotIn(room, live.rooms)
+
+        asyncio.run(race())
+
+    def test_crowded_room_welcomes_newcomers(self):
+        async def join_crowd():
+            stalled = []
+            outbox = live.Outbox(lambda: stalled.append(True))
+            room, newcomer = ('note', 'v1'), object()
+            crowd = {object(): dict(peer=str(n), view=[n, 0, 1, 1], viewer=f'v{n}') for n in range(100)}
+            with patch.dict(live.rooms, {room: {newcomer: outbox}}), patch.dict(live.views, {room: crowd}):
+                message = dict(peer='new', view=[0, 0, 1, 1], viewer='new')
+                self.assertTrue(live.remember(room, newcomer, outbox, message, None))
+            self.assertFalse(stalled)
+            self.assertEqual(len(outbox.items), 33)  # the rest arrive as those viewers move
+
+        asyncio.run(join_crowd())
 
     def test_origin_and_generation(self):
         with self.assertRaises(InvalidStatus) as rejected:
@@ -132,4 +155,4 @@ class LiveTest(unittest.TestCase):
         stale = self.join('v0')
         with self.assertRaises(ConnectionClosedError):
             stale.recv(2)
-        self.assertEqual(stale.close_code, 1008)
+        self.assertEqual((stale.close_code, stale.close_reason), (1008, 'replaced'))  # live.ts matches both
