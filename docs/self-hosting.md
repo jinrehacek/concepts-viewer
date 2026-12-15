@@ -20,7 +20,7 @@ The server reads these environment variables:
 | `SHOW_PALETTE` | unset | `1` shows a link to `palette.png` on the notes list |
 | `MAX_UPLOAD_BYTES` | 2 GiB | Largest accepted upload |
 | `ALLOWED_HOSTS` | `*` | Comma-separated host names the server answers to |
-| `SECRET_KEY` | random per start | Set a stable Django secret to keep it across restarts |
+| `SECRET_KEY` | random per start | Unused today. Accounts or sessions would require a fixed key. |
 
 `compose.yaml` defaults `HOME_LINK` and `SHOW_PALETTE` to the maintainer's instance. That gives a footer link to the
 maintainer's server and a link to their colour legend. To turn both off, put this in a `.env` file next to
