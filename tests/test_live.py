@@ -120,6 +120,20 @@ class LiveTest(unittest.TestCase):
 
         asyncio.run(flood())
 
+    def test_dropped_while_joining_stays_out(self):
+        async def race():
+            room = str(self.note), 'v1'
+            for leave_first in True, False:
+                ws = live.Live()
+                ws.room, ws.peer, ws.outbox = room, 'p', live.Outbox(lambda: None)
+                if leave_first:  # dropped while join() waited for the save lock
+                    ws.leave()
+                live.join(room, ws, ws.outbox, str(self.note), 'v1')
+                ws.leave()
+                self.assertNotIn(room, live.rooms)
+
+        asyncio.run(race())
+
     def test_crowded_room_welcomes_newcomers(self):
         async def join_crowd():
             stalled = []

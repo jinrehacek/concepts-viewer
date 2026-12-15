@@ -137,9 +137,14 @@ def initialize():
     """Run once at startup, before serving: one server owns the data folder (server.py)."""
     for path in (NOTES, TMP, ARCHIVE, PENDING):
         os.makedirs(path, exist_ok=True)
-    # Work folders of uploads that died with the last process.
+    # Work folders and spooled bodies of uploads that died with the last process.
     for name in os.listdir(TMP):
-        shutil.rmtree(f'{TMP}/{name}', ignore_errors=True)
+        path = f'{TMP}/{name}'
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(path)
     for name in os.listdir(PENDING):
         finish_swap(*name.split('.', 1))
     upgrade_notes()

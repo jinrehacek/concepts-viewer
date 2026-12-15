@@ -146,6 +146,7 @@ class Notes(unittest.TestCase):
     def test_crash_recovery(self):
         self.target.rename(Path(storage.PENDING) / f'{IDENT}.{uuid.uuid4()}')
         (Path(storage.TMP) / 'tmpabc' / 'note').mkdir(parents=True)
+        (Path(storage.TMP) / 'tmpspool').write_bytes(b'body')
         storage.initialize()
         self.assertTrue(self.target.exists())
         self.assertFalse(os.listdir(storage.TMP))

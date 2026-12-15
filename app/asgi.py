@@ -29,14 +29,17 @@ def body_limit(method, path):
 
 
 def limit_bodies(app):
-    """Django reads the whole body before a view runs. A body over its route's limit, or of unknown length, is
-    never read: the view sees it empty, answers 411 or 413 from the headers, and the connection closes."""
+    """Django reads the whole body before a view runs. A body over its route's limit, of unknown length, or
+    without the write header is never read. The view sees it empty and answers 403, 411 or 413 from the headers,
+    and the connection closes."""
 
     async def guarded(scope, receive, send):
         if scope['type'] == 'http':
             headers = dict(scope['headers'])
+            limit = body_limit(scope['method'], scope['path']) if headers.get(b'x-concepts-action') == b'1' else 0
             length = headers.get(b'content-length', b'' if b'transfer-encoding' in headers else b'0')
-            if not length.isdigit() or int(length) > body_limit(scope['method'], scope['path']):
+            # The length check comes first: int() refuses strings past 4300 digits.
+            if not length.isdigit() or len(length) > len(str(limit)) or int(length) > limit:
                 receive, send = unread(receive), closing(send)
         await app(scope, receive, send)
 

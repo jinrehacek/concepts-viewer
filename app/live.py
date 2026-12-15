@@ -177,8 +177,10 @@ def join(room, ws, outbox, target, generation):
             return False
         rev = read_edits(target).get('rev', 0)
         with lock:
-            outbox.put(json.dumps(dict(rev=rev)))
-            rooms.setdefault(room, {})[ws] = outbox
+            if not ws.left:  # a socket dropped while it waited stays out
+                outbox.put(json.dumps(dict(rev=rev)))
+                rooms.setdefault(room, {})[ws] = outbox
+                ws.joined = True
     return True
 
 
@@ -188,6 +190,7 @@ class Live(AsyncWebsocketConsumer):
     room = None
     writer = None
     closing = False  # nothing it sends counts any more
+    joined = False
     left = False
 
     async def dispatch(self, message):
@@ -217,21 +220,21 @@ class Live(AsyncWebsocketConsumer):
         self.peer = uuid.uuid4().hex
         self.outbox = Outbox(lambda: self.drop('stalled'))
         self.writer = asyncio.create_task(self.outbox.drain(self.send_text))
-        room = target, generation
+        # Set before joining, so a drop while join() waits for the lock still knows which room to leave.
+        self.room = target, generation
         try:
-            joined = await sync_to_async(join, thread_sensitive=False)(room, self, self.outbox, target, generation)
+            joined = await sync_to_async(join, thread_sensitive=False)(self.room, self, self.outbox, target, generation)
         except FileNotFoundError:
             return self.drop('deleted')
         if not joined:
             return self.drop('replaced')
-        self.room = room
 
     async def send_text(self, data):
         with suppress(RuntimeError, OSError):  # the client went first; disconnect() cleans up
             await self.send(text_data=data)
 
     async def receive(self, text_data=None, bytes_data=None):
-        if self.room is None or self.closing:
+        if self.closing:
             return
         try:
             message = preview(text_data if text_data is not None else bytes_data, self.peer)
@@ -254,14 +257,10 @@ class Live(AsyncWebsocketConsumer):
             await self.close(1008, reason)
 
     def leave(self):
-        if self.left:
-            return
-        self.left = True
-        if self.writer:
-            self.writer.cancel()
-        if self.room is None:
-            return
         with lock:
+            if self.left:
+                return
+            self.left = True  # under the lock, so join() can't add this socket afterwards
             secrets.pop(self, None)
             superseded.discard(self)
             for table in rooms, views:
@@ -269,7 +268,10 @@ class Live(AsyncWebsocketConsumer):
                     table[self.room].pop(self, None)
                     if not table[self.room]:
                         del table[self.room]
-        publish(self.room, dict(peer=self.peer, left=True))
+        if self.writer:
+            self.writer.cancel()
+        if self.joined:  # others saw it arrive, so they hear it go
+            publish(self.room, dict(peer=self.peer, left=True))
 
     async def disconnect(self, code):
         self.leave()

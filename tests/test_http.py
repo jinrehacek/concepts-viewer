@@ -1,5 +1,6 @@
 """The HTTP contract the browser code relies on, against the real ASGI server on a disposable data folder."""
 
+import asyncio
 import gzip
 import http.client
 import json
@@ -16,6 +17,7 @@ from django.test import override_settings
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
+import asgi
 import server
 import storage
 from test_viewer import IDENT, drawing
@@ -141,6 +143,32 @@ class Http(unittest.TestCase):
         self.addCleanup(conn.close)
         conn.request('POST', '/api/notes', body=iter([b'PK']), headers={**WRITE, 'Transfer-Encoding': 'chunked'})
         self.assertEqual(conn.getresponse().status, 411)
+        # Without the write header, even a body within the limit is refused unread.
+        conn = http.client.HTTPConnection(self.host, timeout=10)
+        self.addCleanup(conn.close)
+        conn.putrequest('POST', '/api/notes')
+        conn.putheader('Content-Length', str(2**30))
+        conn.endheaders()
+        conn.send(b'PK' * 1000)
+        self.assertEqual(conn.getresponse().status, 403)
+        # A length too long for int(): uvicorn refuses it as malformed before the app sees it.
+        response, body = self.request('POST', '/api/notes', headers={**WRITE, 'Content-Length': '9' * 5000})
+        self.assertEqual(response.status, 400)
+
+    def test_overlong_length_is_refused_unread(self):
+        """Behind a server that passes such a header on, the guard must not crash in int()."""
+        seen = {}
+
+        async def app(scope, receive, send):
+            seen['message'] = await receive()
+
+        async def receive():
+            raise AssertionError('the body was read')
+
+        headers = [(b'x-concepts-action', b'1'), (b'content-length', b'9' * 5000)]
+        scope = dict(type='http', method='POST', path='/api/notes', headers=headers)
+        asyncio.run(asgi.limit_bodies(app)(scope, receive, None))
+        self.assertEqual(seen['message']['body'], b'')
 
     def test_saves_reach_live_rooms_while_uploads_install(self):
         """Many sockets, crossing saves and a slow upload at once: no room stalls and revisions only rise."""
