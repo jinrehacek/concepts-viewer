@@ -7,8 +7,8 @@
 ## Mark
 
 Use the [original SVG](../app/static/favicon.svg) for the favicon and library header. Keep the 36° angle
-and the dark nib on the right. Render the same square artwork at 180 px for the Apple touch icon
-and at 192 and 512 px for the [web app manifest](../app/static/manifest.webmanifest).
+and the dark nib on the right. Export the 180 px Apple touch icon on a solid `#EE4330` square with no alpha channel.
+Keep the rounded corners at 192 and 512 px for the [web app manifest](../app/static/manifest.webmanifest).
 When the mark sits beside the word Penrelay, give the image an empty alt attribute.
 
 ## Library palette
