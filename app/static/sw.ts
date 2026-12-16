@@ -13,7 +13,7 @@ const NOTE = /^\/n\/([0-9a-fA-F-]{32,36})\//;
 const FILES = ['/', '/api/notes', '/api/library', '/manifest.webmanifest', '/favicon.svg'];
 // The installed app opens the notes list, so it is kept even when this device has only opened notes directly. Its
 // lists change, so they are fetched again each time. pwa.js and its imports load on every page.
-const LAUNCH = ['/', '/static/home.js', '/static/viewer-ui.css', '/static/home.css'];
+const LAUNCH = ['/', '/favicon.svg', '/static/home.js', '/static/viewer-ui.css', '/static/home.css'];
 const LISTS = ['/api/notes', '/api/library'];
 
 function cacheable(url: URL) {

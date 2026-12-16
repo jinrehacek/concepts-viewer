@@ -292,7 +292,8 @@ def place_pdf(page, api, note, path):
     dialog.get_by_role('button', name='Page 2').click()
     assert dialog.get_by_role('button', name='Page 2').get_attribute('aria-pressed') == 'false'
     set_slider(page, '[role=dialog] input[type=range]', 1)
-    with page.expect_navigation():
+    # Camera hash updates count as navigation while the PDF upload is still in flight.
+    with page.expect_event('load'):
         dialog.get_by_role('button', name='Place 2 pages').click()
     opened(page)
     meta = api.get(note + 'notes.json').json()

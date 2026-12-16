@@ -1,4 +1,4 @@
-# Self-hosting Concepts Viewer
+# Self-hosting Penrelay
 
 Start with the [Docker Compose instructions](../README.md#run-locally). Compose binds the viewer
 to loopback. Keep that binding if you put an authenticated reverse proxy on the same host.

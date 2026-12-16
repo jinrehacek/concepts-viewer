@@ -1,4 +1,4 @@
-# Contributing to Concepts Viewer
+# Contributing to Penrelay
 
 ## Reporting a bug
 

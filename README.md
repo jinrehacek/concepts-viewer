@@ -1,7 +1,10 @@
-# Concepts Viewer
+# <img src="app/static/favicon.svg" width="40" height="40" alt=""> Penrelay
 
+**Follow the pen.**
+
+Penrelay is a self-hosted Concepts viewer and collaborative whiteboard.
 Open [Concepts](https://concepts.app/) drawings in a browser, write on them with a stylus and share a live canvas.
-You can also start with a blank page or annotate a PDF. One self-hosted server holds the library.
+You can also start with a blank page or annotate a PDF.
 
 ![A unit circle drawn in the viewer, with colour-coded sine and cosine and a minimap](docs/screenshots/viewer.png)
 
@@ -42,7 +45,7 @@ edits separately and leaves the uploaded file untouched.
 Uploading the same drawing under the same filename keeps its link. If the drawing data changed,
 the viewer archives the previous version with its edits. See [how imports work](docs/import.md).
 
-Concepts Viewer is an independent project with no affiliation to TopHatch, the maker of Concepts.
+Penrelay is an independent project with no affiliation to TopHatch, the maker of Concepts.
 
 ## Develop
 
@@ -50,6 +53,7 @@ Use Python 3.13, uv and Node.js 24. Run `uv sync` and `npm ci`, then start `npm 
 terminal and `DATA_DIR=data uv run python app/server.py` in another. Open <http://localhost:8000/>.
 Use a separate data directory if the Docker instance is running.
 
+The [design guide](docs/design.md) covers the logo, colours and library controls.
 See the [frontend](docs/frontend.md) and [backend](docs/backend.md) guides for the build and server architecture.
 Run the checks relevant to your change. Before the first browser test, run `uv run playwright install chromium`.
 
@@ -65,6 +69,6 @@ See [Contributing](CONTRIBUTING.md) for bug reports and pull requests. [Report v
 
 ## License
 
-Concepts Viewer is licensed under the [GNU General Public License, version 3 only](LICENSE).
+Penrelay is licensed under the [GNU General Public License, version 3 only](LICENSE).
 The stroke smoothing code adapts [perfect-freehand](https://github.com/steveruizok/perfect-freehand).
 Its [MIT notice](app/static/viewer/ink.ts) also ships in the compiled JavaScript.

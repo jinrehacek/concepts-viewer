@@ -66,7 +66,7 @@ if (!archived) {
   });
   edits = recovery.edits;
 }
-document.title = manifest.title;
+document.title = `${manifest.title} · Penrelay`;
 $('name').textContent = manifest.title;
 
 let toastTimer = 0;

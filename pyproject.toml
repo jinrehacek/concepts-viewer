@@ -1,7 +1,7 @@
 [project]
-name = "concepts-viewer"
+name = "penrelay"
 version = "0.1.0"
-description = "Read Concepts notes in the browser as sharp vector strokes."
+description = "Self-hosted Concepts viewer and collaborative whiteboard."
 readme = "README.md"
 license = "GPL-3.0-only"
 requires-python = ">=3.13"
