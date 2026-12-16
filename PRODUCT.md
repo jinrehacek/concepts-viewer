@@ -1,4 +1,4 @@
-# Concepts Viewer
+# Penrelay
 
 ## The first drawing
 
@@ -8,7 +8,8 @@ a handwritten calculation and keep working. They should never have to set up a m
 
 The library is the starting place. Keep recent drawings, folders, file opening and a blank canvas
 easy to find. A person working alone should be able to ignore every collaboration feature.
-A shared room can use the same familiar library and hold many boards over time.
+Plan a **Talk & Chalk** button in the library that opens the classroom. Keep the boards from
+previous lessons there so a pair can pick up where they left off.
 
 ## A lesson worth testing
 
@@ -37,5 +38,5 @@ Be explicit about uploads. Preserve annotations when the source changes. Explore
 and offline creation before promising a fully local workflow.
 
 Keep calls optional. If video proves useful, test movable rectangular tiles, a collapsible strip
-and picture-in-picture. A separate teaching service, native clients and a new name are open questions.
+and picture-in-picture. A separate teaching service and native clients are open questions.
 The paginated PDF reader remains a separate project.

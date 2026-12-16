@@ -1,4 +1,4 @@
-# Concepts Viewer
+# Penrelay
 
 - Delegate research and information retrieval to GPT-6.2 Sol subagents on low reasoning.
 - For requested changes, commit and push your work on a branch and open a PR. Keep unrelated edits out.

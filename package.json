@@ -1,5 +1,5 @@
 {
-  "name": "concepts-viewer-web",
+  "name": "penrelay-web",
   "private": true,
   "type": "module",
   "description": "The browser code: strict TypeScript. esbuild compiles the canvas viewer file by file next to its sources and bundles the React UI; Tailwind builds the UI's CSS",
