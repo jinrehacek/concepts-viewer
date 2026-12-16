@@ -29,6 +29,11 @@ something else, **idea** isn't planned yet.
 
 ## Next
 
+- [ ] **Rename Concepts Viewer to Penrelay** and move the repository to `jinrehacek/penrelay`.
+  Keep “Concepts viewer” and `.concepts` support prominent in the README and GitHub description.
+  Add relevant GitHub topics so people looking for a viewer can find it.
+  Consider **Talk & Chalk** as a name for live teaching mode.
+
 - [ ] Create a blank infinite canvas. Offer plain, dotted, square and ruled backgrounds with adjustable spacing.
   Switching backgrounds must leave ink and imported content in place.
 - [ ] Place selected PDF pages on the canvas with room to work between them. Let students point at a specific
