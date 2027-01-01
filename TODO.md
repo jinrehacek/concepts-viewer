@@ -74,6 +74,13 @@ something else, **idea** isn't planned yet.
 - [ ] **Excalidraw → viewer import**, so drawings made in Excalidraw open here too.
 - [ ] **Converter CLI** (`concepts-convert lecture.concepts lecture.excalidraw`) and a public decoder API
   (`concepts.load(path)` with strokes, brushes and points).
+- [ ] **Idea: Read-only notes CLI for handwritten infinite canvases.** Keep it separate from the converter.
+  Render strokes, embedded images and saved Penrelay edits together so you can read the handwriting without OCR.
+  - `notes list` shows notebook titles and modification dates.
+  - `notes overview` shows the whole canvas. `notes crop x y w h` renders a region at full resolution.
+  - `notes headings` finds headings by the ink colours each notebook uses and splits the canvas into sections
+    you can open by ID.
+  - `notes recent` shows the sections you last wrote in. `notes changes --since yesterday` shows what changed.
 - [ ] **Shared handwriting code with Penlift.** Its input path already collects coalesced events. Its rendering is
   choppy too and gets reworked along the same lines.
 - [ ] **Idea: Handwriting search with OCR.**
