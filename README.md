@@ -19,18 +19,33 @@ You can also start with a blank page or annotate a PDF.
 
 ## Run locally
 
-Install Docker with Compose, then run these commands in a terminal.
+Install Docker with Compose and save this as `compose.yaml`. You don't need to clone the repository.
 
-```sh
-git clone https://github.com/jinrehacek/concepts-viewer.git
-cd concepts-viewer
-mkdir -p data
-printf 'HOME_LINK=\nSHOW_PALETTE=0\n' > .env
-docker compose up -d --build
+```yaml
+name: penrelay
+services:
+  penrelay:
+    image: ghcr.io/jinrehacek/penrelay:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8769:8000"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+volumes:
+  data:
 ```
 
-Open <http://127.0.0.1:8769/> and choose **Blank canvas** or drop a `.concepts` file into the library.
-Drawings live in `./data`. The container needs write access to that directory as UID 1000.
+Run `docker compose up -d` in the same folder. Open <http://127.0.0.1:8769/> and choose **Blank canvas**
+or drop a `.concepts` file into the library. Drawings live in the `penrelay_data` volume.
+To update, run `docker compose pull`, then `docker compose up -d`.
 
 **There is no login.** Anyone who can reach the viewer can read, change or delete every drawing.
 Keep it private or require authentication at a reverse proxy. See [self-hosting and backups](docs/self-hosting.md)

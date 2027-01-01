@@ -92,7 +92,7 @@ Not now. The repo stays private until the owner decides otherwise.
 - [ ] License, contributor docs, file-format spec and brush compatibility table.
 - [ ] Example drawings and a clean-install test that doesn't need the owner's server.
 - [ ] Remove the private hostname from the default `compose.yaml`. Document deploy, backup, restore and upgrades.
-- [ ] Publish one versioned Docker image that both instances use.
+- [ ] Run both instances from the published `ghcr.io/jinrehacek/penrelay` image instead of building on the server.
 
 ## Low priority, from the first audit
 
