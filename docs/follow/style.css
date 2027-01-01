@@ -1,0 +1,261 @@
+:root {
+  color-scheme: light;
+  --bg: #eef0f3;
+  --surface: #ffffff;
+  --line: #d5d9e0;
+  --text: #1c2230;
+  --muted: #5b6475;
+  --accent: #2563eb;
+  --reader: #b45309;
+  --screen-h: min(36vh, 390px);
+  font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 16px 20px 28px;
+}
+
+header h1 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+header p {
+  margin: 0 0 16px;
+  max-width: 78ch;
+  color: var(--muted);
+}
+
+kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  font: inherit;
+}
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (width < 980px) {
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 22px;
+  align-items: flex-start;
+}
+
+/* The presenter gets a row of its own; followers share the next one. */
+#presenter {
+  flex-basis: 100%;
+}
+
+.device {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.device-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 30px;
+}
+
+.device-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.follower .device-head select {
+  max-width: 190px;
+}
+
+.screen {
+  position: relative;
+  width: calc(var(--screen-h) * var(--ratio, 1.6));
+  max-width: 100%;
+  margin: 6px;
+  box-shadow: 0 0 0 6px #20242c;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fbf9f4;
+}
+
+.device[data-actual] .screen {
+  width: var(--device-w);
+}
+
+.screen[data-shape='tall'] {
+  border-radius: 18px;
+}
+
+.screen canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+
+.screen canvas:focus-visible {
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+
+.chip {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  padding: 4px 6px 4px 10px;
+  border-radius: 8px;
+  background: rgba(28, 34, 48, 0.82);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.chip[data-mode='following'] {
+  background: rgba(28, 34, 48, 0.45);
+  padding-right: 10px;
+}
+
+.chip[data-mode='pending'] {
+  background: rgba(37, 99, 235, 0.92);
+}
+
+.chip button {
+  pointer-events: auto;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 9px;
+  background: #fff;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+fieldset {
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+button,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #f6f7f9;
+  cursor: pointer;
+}
+
+button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+select {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+}
+
+.range,
+.select {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.range span,
+.select span {
+  color: var(--muted);
+}
+
+output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.check,
+.choice {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 3px 6px 3px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+tbody th {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
