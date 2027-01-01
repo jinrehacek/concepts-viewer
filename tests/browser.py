@@ -751,10 +751,29 @@ def gallery(browser, url):
     page.tap('.folder a')
     page.tap('.note .more')
     with page.expect_response(lambda r: r.request.method == 'PUT'):
-        page.select_option('select[aria-label="Move to folder"]', label='My library')
+        page.get_by_role('menuitem', name='Move to…').tap()
+        page.get_by_role('menuitem', name='My library').tap()
     page.tap('#back')
     page.wait_for_selector('.folder a')
     assert page.get_by_text('New board', exact=True).is_visible()
+    # Delete asks first. Cancel keeps the drawing.
+    board = page.locator('.note', has_text='New board')
+    dialog = page.get_by_role('alertdialog', name='Delete “New board”?')
+    for answer in ('Cancel', 'Delete'):
+        board.locator('.more').tap()
+        page.get_by_role('menuitem', name='Delete').tap()
+        dialog.get_by_role('button', name=answer).tap()
+        dialog.wait_for(state='detached')
+        board.wait_for(state='visible' if answer == 'Cancel' else 'detached')
+    # A right-click opens the menu at the pointer, not at the card's button.
+    desktop = browser.new_page(base_url=url, viewport=dict(width=1280, height=720))
+    desktop.goto('/')
+    card = desktop.locator('.note a').first.bounding_box()
+    x, y = card['x'] + 40, card['y'] + 90
+    desktop.mouse.click(x, y, button='right')
+    menu = desktop.get_by_role('menu').bounding_box()
+    assert abs(menu['x'] - x) < 8 and abs(menu['y'] - y) < 8, menu
+    desktop.close()
     page.close()
 
 

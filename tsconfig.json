@@ -6,6 +6,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "moduleDetection": "force",
+    "paths": { "@/*": ["./app/static/*"] },
     "strict": true,
     "noImplicitReturns": true,
     "noUnusedLocals": true,

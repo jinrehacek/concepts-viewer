@@ -116,15 +116,8 @@ def page(name):
     with open(f'{STATIC}/{name}', 'rb') as f:
         body = f.read()
     if name == 'home.html':
-        if not PALETTE:
-            body = re.sub(rb'<a [^>]*href="/palette.png".*?</a>', b'', body, flags=re.S)
-        if HOME_LINK:
-            label = re.sub(r'^https?://|/$', '', HOME_LINK)
-            body = body.replace(b'{{home_link}}', html.escape(HOME_LINK).encode()).replace(
-                b'{{home_label}}', html.escape(label).encode()
-            )
-        else:
-            body = re.sub(rb'\s*<footer>.*?</footer>', b'', body, flags=re.S)
+        body = body.replace(b'{{home_link}}', html.escape(HOME_LINK).encode())
+        body = body.replace(b'{{palette}}', b'1' if PALETTE else b'')
     return reply(200, body, 'text/html; charset=utf-8', [('Cache-Control', 'no-cache')])
 
 

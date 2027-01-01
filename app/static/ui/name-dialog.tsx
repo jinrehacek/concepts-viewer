@@ -1,6 +1,7 @@
 import { CirclePlus, FolderPlus, Pencil } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Sheet } from './dialog';
+import { Button } from './shadcn/button';
 
 export interface Naming {
   kind: 'drawing' | 'folder';
@@ -71,12 +72,12 @@ export function NameDialog({ request, close }: { request: Naming; close: () => v
           </div>
         )}
         <div className="flex justify-end gap-[8px]">
-          <button type="button" disabled={saving} onClick={close}>
+          <Button variant="ghost" type="button" disabled={saving} onClick={close}>
             Cancel
-          </button>
-          <button type="submit" className="submit" disabled={saving}>
+          </Button>
+          <Button size="wide" type="submit" disabled={saving}>
             {saving ? 'Saving…' : initial ? 'Save' : 'Create'}
-          </button>
+          </Button>
         </div>
       </form>
     </Sheet>

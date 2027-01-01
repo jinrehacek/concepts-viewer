@@ -86,4 +86,5 @@ See [Contributing](CONTRIBUTING.md) for bug reports and pull requests. [Report v
 
 Penrelay is licensed under the [GNU General Public License, version 3 only](LICENSE).
 The stroke smoothing code adapts [perfect-freehand](https://github.com/steveruizok/perfect-freehand).
-Its [MIT notice](app/static/viewer/ink.ts) also ships in the compiled JavaScript.
+Its [MIT notice](app/static/viewer/ink.ts) also ships in the compiled JavaScript. The library's buttons, menus, tooltips
+and alert dialog adapt [shadcn/ui](https://ui.shadcn.com), under its [MIT license](app/static/ui/shadcn/LICENSE.md).
