@@ -17,7 +17,7 @@ When the mark sits beside the word Penrelay, give the image an empty alt attribu
 | --- | --- | --- |
 | Red-orange | `#EE4330` | Icon background |
 | Cream | `#FFF8ED` | Stylus |
-| Ink | `#11141F` | Nib, headings and Blank canvas button |
+| Ink | `#11141F` | Nib and headings |
 | Deep red | `#B52D1D` | Action labels, focus rings and drop targets |
 | Paper | `#FFFEFA` | Button surfaces and drawing previews |
 | Warm grey | `#F4F3EF` | Page and launch background |
@@ -30,5 +30,6 @@ contrast than the logo colour. Preserve the colours of imported drawings, ink sw
 ![Penrelay library with a search field and three actions above a grid of drawings](screenshots/library.png)
 
 Use the system sans-serif font. Keep drawing names near their previews and put the drawing name
-first in the browser tab. On narrow screens, give search its own row and keep the three actions
-labelled under their icons. The library switches from three columns to two at 800 px.
+first in the browser tab. The library actions and header links show icons only. Give each one a
+`title` and an `aria-label`. Upload shows its progress beside the icon. At 600 px and below, search moves
+to its own row. The library switches from three columns to two at 800 px.

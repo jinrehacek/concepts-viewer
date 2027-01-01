@@ -22,14 +22,15 @@ button:hover, .tool:hover, .grip:hover, select:hover, body.over #drop { backgrou
 a { color: inherit; text-decoration: none; }
 svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 header, section, .search, .tools, footer { display: flex; align-items: center; }
-header { min-height: 68px; padding: 8px 4vw; justify-content: space-between; border-bottom: 1px solid var(--line); }
+/* The same side margins as main. The last link's own padding sits outside them, so its content ends at the edge. */
+header { min-height: 68px; padding: 8px max(4%, (100% - 1130px) / 2); justify-content: space-between; border-bottom: 1px solid var(--line); }
+header .tool:last-child { margin-right: -10px; }
+.links { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 720; letter-spacing: -.045em; }
 .tools { gap: 8px; flex: none; }
-.tools button { background: var(--paper); color: var(--signal); border: 1px solid var(--line); font-weight: 550; font-size: 14px; width: 144px; }
+.tools button { background: var(--paper); color: var(--signal); border: 1px solid var(--line); font-weight: 550; font-size: 14px; min-width: 42px; }
 .tools button:hover, body.over #drop { background: #ffe9df; border-color: #e4a494; }
-.tools #newDrawing { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.tools #newDrawing:hover { background: #303547; }
-#label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#label { white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.over { outline: 3px dashed var(--signal); outline-offset: -6px; min-height: 100dvh; }
 main { width: min(92%,1130px); margin: auto; padding: 6vh 0; }
 section { gap: 16px; margin-bottom: 32px; }
@@ -76,8 +77,6 @@ footer { margin-top: 50px; color: var(--muted); gap: 8px; }
 @media (max-width:540px) {
   main { padding-top: 25px; }
   .brand { gap: 7px; font-size: 19px; }
-  .links { display: flex; flex-wrap: wrap; justify-content: end; }
-  .links a { padding-inline: 6px; }
   .note :is(.grip,.more) { top: 0; min-height: 36px; width: 36px; }
   .note .grip { left: 0; }
   .note .more { right: 0; }
@@ -87,21 +86,15 @@ footer { margin-top: 50px; color: var(--muted); gap: 8px; }
 .folder .paper { background: #f9e8dd; border-color: #e5c4b1; }
 .folder .ficon { width: 38%; height: auto; fill: #ff9477; stroke: #bb4934; stroke-width: .4; }
 #back { color: var(--signal); padding: 10px 0; }
-.links { font-size: 14px; color: var(--muted); }
 h1 { overflow-wrap: anywhere; min-width: 0; }
-@media (max-width: 540px) { .tools > button svg { width: 16px; } }
-@media (max-width: 1000px) {
-  section { flex-wrap: wrap; gap: 16px; }
-  .tools { width: 100%; }
-  .tools button { flex: 1; min-width: 0; }
-}
-@media (max-width: 540px) {
-  section { gap: 12px; margin-bottom: 24px; }
-  .search { width: 100%; }
+/* The title and buttons share a row, with search below. A long folder name wraps beside the buttons. They take
+   their own row when upload progress would squeeze the title. */
+@media (max-width: 600px) {
+  section { flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+  h1 { flex: 1 1 40%; }
+  .search { order: 1; width: 100%; }
   .search input { flex: 1; }
   .tools { gap: 6px; }
-  .tools button { flex-direction: column; padding: 8px 0; gap: 4px; font-size: 13px; }
-  #label { max-width: 96%; }
 }
 
 .name-field { display: block; width: 100%; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }

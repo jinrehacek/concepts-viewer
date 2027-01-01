@@ -1,4 +1,4 @@
-import { ArrowLeft, CirclePlus, FolderPlus, Search, Upload } from 'lucide-react';
+import { ArrowLeft, FilePlus, FolderPlus, Search, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createDrawing } from './ui/blank';
@@ -242,19 +242,32 @@ function Gallery() {
             id="drop"
             type="button"
             title="Upload .concepts files to this server"
+            aria-label={progress || 'Upload'}
             onClick={() => file.current?.click()}
           >
             <Upload />
-            <span id="label">{progress || 'Upload'}</span>
+            {progress && <span id="label">{progress}</span>}
           </button>
-          <button disabled={!library} id="newDrawing" type="button" onClick={blank}>
-            <CirclePlus />
-            Blank canvas
+          <button
+            disabled={!library}
+            id="newDrawing"
+            type="button"
+            title="Blank canvas"
+            aria-label="Blank canvas"
+            onClick={blank}
+          >
+            <FilePlus />
           </button>
           {!current && (
-            <button disabled={!library} id="newFolder" type="button" onClick={newFolder}>
+            <button
+              disabled={!library}
+              id="newFolder"
+              type="button"
+              title="New folder"
+              aria-label="New folder"
+              onClick={newFolder}
+            >
               <FolderPlus />
-              New folder
             </button>
           )}
         </div>
