@@ -1,4 +1,4 @@
-import { ArrowLeft, FilePlus, FolderPlus, Search, Upload } from 'lucide-react';
+import { Archive, ArrowLeft, FilePlus, FolderPlus, Palette, Search, Upload } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createDrawing } from './ui/blank';
@@ -6,6 +6,22 @@ import { GalleryCard } from './ui/gallery-card';
 import type { Drop } from './ui/gallery-drag';
 import { headers, type Layout, type Library, place, readLibrary, rememberFolder, saveLayout, send } from './ui/library';
 import { NameDialog, type Naming } from './ui/name-dialog';
+import { Page } from './ui/page';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogTitle,
+} from './ui/shadcn/alert-dialog';
+import { Button } from './ui/shadcn/button';
+import { Tip } from './ui/tip';
+
+// The server fills these in from HOME_LINK and SHOW_PALETTE.
+const root = document.getElementById('root')!;
+const { homeLink, palette } = root.dataset;
 
 function Gallery() {
   const [library, setLibrary] = useState<Library>();
@@ -14,6 +30,7 @@ function Gallery() {
   const [message, setMessage] = useState('');
   const [progress, setProgress] = useState('');
   const [naming, setNaming] = useState<Naming>();
+  const [deleting, setDeleting] = useState<string>();
   const file = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -23,6 +40,7 @@ function Gallery() {
   }
   function close() {
     setNaming(undefined);
+    setDeleting(undefined);
     requestAnimationFrame(() => opener.current?.focus());
   }
   // Serialize reads and writes, including imports. A failed save leaves the last good layout for the next action.
@@ -145,11 +163,8 @@ function Gallery() {
   }
   async function remove(key: string) {
     if (!library) return;
-    const note = library.notes.get(key);
-    if (!note) {
-      const id = key.slice(2),
-        group = library.layout.folders[id];
-      if (group.notes.length && !confirm('Delete “' + group.name + '”? Its drawings will move to My library.')) return;
+    if (!library.notes.has(key)) {
+      const id = key.slice(2);
       await update(layout => {
         if (!layout.folders[id]) return;
         layout.order.splice(layout.order.indexOf(key), 1, ...layout.folders[id].notes);
@@ -157,16 +172,19 @@ function Gallery() {
       });
       return;
     }
-    if (
-      !confirm(
-        'Delete “' + note.title + '” from the viewer? Links to it will stop working. Your Concepts file isn’t touched.',
-      )
-    )
-      return;
     const response = await fetch('/api/notes/' + key, { method: 'DELETE', headers });
     if (!response.ok) throw Error('Couldn’t delete this drawing. Try again.');
     // readLibrary removes deleted drawings from the stored order and folders.
     await update(() => {}, true);
+  }
+  function confirmRemove(key: string) {
+    // An empty folder has nothing to lose.
+    if (!library?.notes.has(key) && !library?.layout.folders[key.slice(2)]?.notes.length) return void removeNow(key);
+    opener.current = document.activeElement as HTMLElement;
+    setDeleting(key);
+  }
+  function removeNow(key: string) {
+    remove(key).catch(error => setMessage(error.message));
   }
   async function upload(files: File[]) {
     if (!files.length || progress || !library) return;
@@ -214,8 +232,31 @@ function Gallery() {
       window.removeEventListener('drop', drop);
     };
   });
+  const doomed = deleting && library ? library.notes.get(deleting) : undefined;
+  const doomedName = doomed?.title ?? (deleting ? library?.layout.folders[deleting.slice(2)]?.name : undefined);
   return (
-    <>
+    <Page
+      links={
+        <nav className="links -mr-[10px]">
+          <Tip label="Archive">
+            <Button asChild variant="ghost">
+              <a href="/archive/" aria-label="Archive">
+                <Archive />
+              </a>
+            </Button>
+          </Tip>
+          {palette && (
+            <Tip label="Colour palette">
+              <Button asChild variant="ghost">
+                <a href="/palette.png" target="_blank" rel="noopener" aria-label="Colour palette">
+                  <Palette />
+                </a>
+              </Button>
+            </Tip>
+          )}
+        </nav>
+      }
+    >
       {current && (
         <a id="back" className="inline-flex items-center gap-[6px]" href="/#">
           <ArrowLeft />
@@ -237,38 +278,48 @@ function Gallery() {
           />
         </label>
         <div className="tools">
-          <button
-            disabled={!library || !!progress}
-            id="drop"
-            type="button"
-            title="Upload .concepts files to this server"
-            aria-label={progress || 'Upload'}
-            onClick={() => file.current?.click()}
-          >
-            <Upload />
-            {progress && <span id="label">{progress}</span>}
-          </button>
-          <button
-            disabled={!library}
-            id="newDrawing"
-            type="button"
-            title="Blank canvas"
-            aria-label="Blank canvas"
-            onClick={blank}
-          >
-            <FilePlus />
-          </button>
-          {!current && (
-            <button
-              disabled={!library}
-              id="newFolder"
+          <Tip label="Upload">
+            <Button
+              disabled={!library || !!progress}
+              id="drop"
               type="button"
-              title="New folder"
-              aria-label="New folder"
-              onClick={newFolder}
+              variant="outline"
+              size="icon"
+              className="in-[.over]:border-[#e4a494] in-[.over]:bg-[#ffe9df]"
+              aria-label={progress || 'Upload'}
+              onClick={() => file.current?.click()}
             >
-              <FolderPlus />
-            </button>
+              <Upload />
+              {progress && <span id="label">{progress}</span>}
+            </Button>
+          </Tip>
+          <Tip label="Blank canvas">
+            <Button
+              disabled={!library}
+              id="newDrawing"
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label="Blank canvas"
+              onClick={blank}
+            >
+              <FilePlus />
+            </Button>
+          </Tip>
+          {!current && (
+            <Tip label="New folder">
+              <Button
+                disabled={!library}
+                id="newFolder"
+                type="button"
+                variant="outline"
+                size="icon"
+                aria-label="New folder"
+                onClick={newFolder}
+              >
+                <FolderPlus />
+              </Button>
+            </Tip>
           )}
         </div>
       </section>
@@ -295,7 +346,7 @@ function Gallery() {
               search={!!term}
               move={move}
               rename={() => rename(key)}
-              remove={() => remove(key).catch(error => setMessage(error.message))}
+              remove={() => confirmRemove(key)}
             />
           ))}
           <li id="mark" aria-hidden="true" />
@@ -306,22 +357,49 @@ function Gallery() {
         (term ? (
           <p>
             No drawings match.{' '}
-            <button
+            <Button
               id="clear"
               type="button"
+              variant="ghost"
+              className="text-primary"
               onClick={() => {
                 setQuery('');
                 search.current?.focus();
               }}
             >
               Clear search
-            </button>
+            </Button>
           </p>
         ) : (
           <p>Start a blank canvas or drop .concepts files here to upload them to this server.</p>
         ))}
       {naming && <NameDialog request={naming} close={close} />}
-    </>
+      {deleting && (
+        <AlertDialog open onOpenChange={open => !open && close()}>
+          <AlertDialogContent>
+            <AlertDialogTitle>Delete “{doomedName}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {doomed
+                ? 'Links to it will stop working. Your Concepts file isn’t touched.'
+                : 'Its drawings will move to My library.'}
+            </AlertDialogDescription>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={() => removeNow(deleting)}>Delete</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
+      {homeLink && (
+        <footer>
+          <svg className="mark" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M3 16Q9.5 8.5 16 8.5T29 16Q22.5 23.5 16 23.5T3 16Z" strokeWidth="2.4" />
+            <circle cx="16" cy="16" r="3.3" fill="currentColor" stroke="none" />
+          </svg>
+          <a href={homeLink}>{homeLink.replace(/^https?:\/\/|\/$/g, '')}</a>
+        </footer>
+      )}
+    </Page>
   );
 }
-createRoot(document.getElementById('gallery')!).render(<Gallery />);
+createRoot(root).render(<Gallery />);

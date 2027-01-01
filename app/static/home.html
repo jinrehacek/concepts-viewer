@@ -13,23 +13,7 @@
 <link rel="stylesheet" href="/static/viewer-ui.css">
 </head>
 <body>
-<header>
-  <a class="brand" href="/"><img src="/favicon.svg" width="34" height="34" alt="">Penrelay</a>
-  <nav class="links">
-    <a class="tool" href="/archive/" title="Archive" aria-label="Archive"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg></a>
-    <a class="tool" href="/palette.png" target="_blank" rel="noopener" title="Colour palette" aria-label="Colour palette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg></a>
-  </nav>
-</header>
-<main>
-  <div id="gallery"></div>
-  <footer>
-    <svg class="mark" viewBox="0 0 32 32" width="17" height="17" aria-hidden="true" focusable="false">
-      <path d="M3 16Q9.5 8.5 16 8.5T29 16Q22.5 23.5 16 23.5T3 16Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
-      <circle cx="16" cy="16" r="3.3" fill="currentColor" stroke="none"/>
-    </svg>
-    <a href="{{home_link}}">{{home_label}}</a>
-  </footer>
-</main>
+<div id="root" data-home-link="{{home_link}}" data-palette="{{palette}}"></div>
 <script type="module" src="/static/home.js"></script>
 <script type="module" src="/static/pwa.js"></script>
 </body>

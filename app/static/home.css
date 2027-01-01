@@ -1,3 +1,6 @@
+/* The library and archive pages. Everything sits in the base layer, so the Tailwind utilities on the React components
+   win over it. Buttons, menus, tooltips and dialogs are styled in ui/shadcn. */
+@layer base {
 :root {
   --surface: white;
   --shadow: 0 10px 40px #11141f30;
@@ -12,24 +15,16 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.4 system-ui, sans-serif; }
-button, input, select { font: inherit; color: inherit; border: 0; background: none; }
-button, .tool, select, .grip {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px;
-  padding: 0 10px; border-radius: 8px; cursor: pointer;
-}
-button:hover, .tool:hover, .grip:hover, select:hover, body.over #drop { background: var(--hover); }
+button, input { padding: 0; font: inherit; color: inherit; border: 0; background: none; }
 :focus-visible { outline: 3px solid var(--signal); outline-offset: 1px; }
 a { color: inherit; text-decoration: none; }
 svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 header, section, .search, .tools, footer { display: flex; align-items: center; }
-/* The same side margins as main. The last link's own padding sits outside them, so its content ends at the edge. */
+/* The same side margins as main. The links' own padding sits outside them, so the last one ends at the edge. */
 header { min-height: 68px; padding: 8px max(4%, (100% - 1130px) / 2); justify-content: space-between; border-bottom: 1px solid var(--line); }
-header .tool:last-child { margin-right: -10px; }
 .links { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 720; letter-spacing: -.045em; }
 .tools { gap: 8px; flex: none; }
-.tools button { background: var(--paper); color: var(--signal); border: 1px solid var(--line); font-weight: 550; font-size: 14px; min-width: 42px; }
-.tools button:hover, body.over #drop { background: #ffe9df; border-color: #e4a494; }
 #label { white-space: nowrap; font-variant-numeric: tabular-nums; }
 body.over { outline: 3px dashed var(--signal); outline-offset: -6px; min-height: 100dvh; }
 main { width: min(92%,1130px); margin: auto; padding: 6vh 0; }
@@ -39,8 +34,8 @@ h1 { margin: 0 auto 0 0; font-size: clamp(28px,4vw,48px); font-weight: 550; lett
 .search input { padding: 10px 0; min-width: 0; width: 170px; }
 .search input::placeholder { color: inherit; }
 #msg:empty { display: none; }
-#clear, .ficon { color: var(--signal); }
-#msg.err, .del { color: #a32018; }
+.ficon { color: var(--signal); }
+#msg.err { color: #a32018; }
 ul { padding: 0; list-style: none; margin: 0; }
 #list { position: relative; }
 .gallery { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 30px 24px; }
@@ -53,17 +48,14 @@ ul { padding: 0; list-style: none; margin: 0; }
 .paper img { width: 100%; height: 100%; object-fit: contain; }
 .name { padding-left: 6px; font-size: 17px; font-weight: 550; overflow-wrap: anywhere; }
 .meta { color: var(--muted); font-size: 13px; padding-right: 6px; white-space: nowrap; }
-.more, .grip { width: 40px; padding: 0; color: var(--muted); flex: none; }
-.grip { touch-action: none; cursor: grab; }
+.grip { touch-action: none; }
 
-.note :is(.more,.grip) { position: absolute; top: 5px; background: transparent; }
+.note :is(.more,.grip) { position: absolute; top: 5px; }
 .note .more { right: 5px; }
 .note .grip { left: 5px; }
 @media (hover:hover) and (pointer:fine) {
-  .note:not(:hover,:focus-within,:has(:popover-open)) :is(.more,.grip) { opacity: 0; }
+  .note:not(:hover,:focus-within,:has([aria-expanded=true])) :is(.more,.grip) { opacity: 0; }
 }
-.actions { position: fixed; inset: auto; margin: 0; width: min(230px,94vw); border: 1px solid var(--line); border-radius: 12px; padding: 5px; box-shadow: 0 4px 18px #28334a30; background: white; }
-.actions > * { width: 100%; justify-content: start; }
 .dragging { user-select: none; overflow-x: clip; }
 .lifted { position: relative; z-index: 3; opacity: .7; background: var(--bg); pointer-events: none; }
 .into { outline: 2px solid var(--signal); }
@@ -77,7 +69,7 @@ footer { margin-top: 50px; color: var(--muted); gap: 8px; }
 @media (max-width:540px) {
   main { padding-top: 25px; }
   .brand { gap: 7px; font-size: 19px; }
-  .note :is(.grip,.more) { top: 0; min-height: 36px; width: 36px; }
+  .note :is(.grip,.more) { top: 0; }
   .note .grip { left: 0; }
   .note .more { right: 0; }
 }
@@ -99,6 +91,4 @@ h1 { overflow-wrap: anywhere; min-width: 0; }
 
 .name-field { display: block; width: 100%; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
 .name-field[aria-invalid=true] { border-color: #a32018; }
-.submit { background: var(--signal); color: white; padding: 0 16px; }
-.submit:enabled:hover { background: #902115; }
-button:disabled { opacity: .6; cursor: default; }
+}

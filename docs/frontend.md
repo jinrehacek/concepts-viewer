@@ -2,8 +2,8 @@
 
 The browser code lives in `app/static`. It has two parts, and each builds differently.
 
-- **The canvas viewer** is `viewer/*.ts`, with `archive.ts` and `bridge.ts`. esbuild compiles each file to a `.js` file beside it, and the browser loads the files as separate ES modules. Nothing gets bundled. Module order is load order: `boot.ts` fetches the note and creates the WebGL context at the top level, and the modules after it set up the page as they load. `tests/browser.py` imports `/static/viewer/document.js` and `geometry.js` in the page to read live state, which only works because these files stay unbundled.
-- **The React UI** has two entry points. The gallery loads `home.js` from `home.tsx`. The drawing page loads `viewer-ui.js` from `viewer-ui.tsx`. esbuild bundles each entry with React, Radix, Lucide and the components it uses from `ui/`. Both pages load `viewer-ui.css`, which Tailwind builds from `ui/tailwind.css`.
+- **The canvas viewer** is `viewer/*.ts`, with `bridge.ts`. esbuild compiles each file to a `.js` file beside it, and the browser loads the files as separate ES modules. Nothing gets bundled. Module order is load order: `boot.ts` fetches the note and creates the WebGL context at the top level, and the modules after it set up the page as they load. `tests/browser.py` imports `/static/viewer/document.js` and `geometry.js` in the page to read live state, which only works because these files stay unbundled.
+- **The React UI** has three entry points. The library loads `home.js` from `home.tsx` and the archive loads `archive.js` from `archive.tsx`. React renders both pages whole. The drawing page loads `viewer-ui.js` from `viewer-ui.tsx`. esbuild bundles each entry with React, Radix, Lucide and the components it uses from `ui/`. All three pages load `viewer-ui.css`, which Tailwind builds from `ui/tailwind.css`.
 
 git ignores every build output.
 
@@ -33,7 +33,9 @@ The hooks run `ruff format`, `ruff check --fix` and `biome check --write` on sta
 
 **Modals mark themselves.** A React dialog sets the `data-ui-modal` attribute (`MODAL` in `bridge.ts`). While one is open, the viewer's keyboard handler ignores keys. Radix closes a dialog on Esc in a capture listener and calls `preventDefault()`, and the viewer skips events that were already handled, so Esc closes the dialog and leaves the note open.
 
-**viewer.css still wins.** Tailwind runs without preflight, so the old stylesheet still styles the page. Its rules aren't in a cascade layer, so they beat Tailwind's utilities. That includes element rules such as `button { all: unset }`, which also apply to React markup. Reuse the old classes where they fit: the shortcuts dialog's Close button is `className="text"`. viewer.css also sets the root font to 14px, which shrinks every rem-based Tailwind size. Give exact sizes in px, such as `gap-y-[6px]`. Take colours from the viewer's variables, such as `bg-(--surface)`, and dark paper works without extra code.
+**The library and archive use shadcn/ui.** `ui/shadcn/` holds our copies of its button, tooltip, dropdown menu, context menu and alert dialog, restyled to match the library. Use these instead of a bare `<button>`, a `title` attribute or `confirm()`. `npx shadcn@latest add <name>` copies in another component. Restyle it, because its default sizes and colours don't match ours. `ui/tailwind.css` maps shadcn's colour names to the variables in `home.css`. `home.css` sits in the base layer, so Tailwind utilities win over it. Don't use these components on the drawing page yet, because viewer.css overrides them.
+
+**viewer.css still wins on the drawing page.** Tailwind runs without preflight, so the old stylesheet still styles the page. Its rules aren't in a cascade layer, so they beat Tailwind's utilities. That includes element rules such as `button { all: unset }`, which also apply to React markup. Reuse the old classes where they fit: the shortcuts dialog's Close button is `className="text"`. viewer.css also sets the root font to 14px, which shrinks every rem-based Tailwind size. Give exact sizes in px, such as `gap-y-[6px]`. Take colours from the viewer's variables, such as `bg-(--surface)`, and dark paper works without extra code.
 
 **Sort imports only in React files.** Biome's import sorting covers `*.tsx` only. Sorting the viewer's imports would change its load order.
 

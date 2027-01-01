@@ -1,8 +1,26 @@
-/* Tailwind for the React UI, built to viewer-ui.css. There is no preflight: viewer.css still styles the page.
-   Its rules are unlayered, so they win over these utilities, and its element rules (button, svg.i) style React markup too.
-   It also sets the root font to 14px, which shrinks every rem-based utility: give exact sizes in px. */
+/* Tailwind for the React UI, built to viewer-ui.css. There is no preflight.
+   In the library and archive, home.css sits in the base layer, so these utilities win over it.
+   On the drawing page, viewer.css is unlayered, so it wins over these utilities, and its element rules (button, svg.i)
+   style React markup too. It also sets the root font to 14px, which shrinks every rem-based utility: give exact sizes
+   in px. */
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-animate-css";
 @source "../viewer-ui.tsx";
 @source "./";
 @source "../home.tsx";
+@source "../archive.tsx";
+
+/* The names shadcn components use for colours, mapped to home.css. */
+@theme inline {
+  --color-background: var(--paper);
+  --color-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--signal);
+  --color-primary-foreground: white;
+  --color-accent: var(--hover);
+  --color-muted-foreground: var(--muted);
+  --color-destructive: #a32018;
+  --color-border: var(--line);
+}
