@@ -23,22 +23,21 @@ a { color: inherit; text-decoration: none; }
 svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 header, section, .search, .tools, footer { display: flex; align-items: center; }
 /* The same side margins as main. The last link's own padding sits outside them, so its text ends at the edge. */
-header { min-height: 68px; padding: 8px max(4%, (100% - 1130px) / 2); justify-content: space-between; border-bottom: 1px solid var(--line); }
+header { min-height: 68px; padding: 8px max(4%, (100% - 1130px) / 2); justify-content: space-between; }
 header .tool:last-child { margin-right: -10px; }
 .links { display: flex; align-items: center; font-size: 14px; color: var(--muted); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 720; letter-spacing: -.045em; }
 .tools { gap: 8px; flex: none; }
 .tools button { background: var(--paper); color: var(--signal); border: 1px solid var(--line); font-weight: 550; font-size: 14px; width: 144px; }
 .tools button:hover, body.over #drop { background: #ffe9df; border-color: #e4a494; }
-.tools #newDrawing { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.tools #newDrawing:hover { background: #303547; }
 #label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.over { outline: 3px dashed var(--signal); outline-offset: -6px; min-height: 100dvh; }
 main { width: min(92%,1130px); margin: auto; padding: 6vh 0; }
 section { gap: 16px; margin-bottom: 32px; }
 h1 { margin: 0 auto 0 0; font-size: clamp(28px,4vw,48px); font-weight: 550; letter-spacing: -.04em; }
-.search { flex: none; gap: 6px; border-bottom: 1px solid var(--line); color: var(--muted); }
-.search input { padding: 10px 0; min-width: 0; width: 170px; }
+.search { flex: none; gap: 6px; padding: 0 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.search input { padding: 0; height: 40px; min-width: 0; width: 150px; outline: 0; }
+.search:focus-within { outline: 3px solid var(--signal); outline-offset: 1px; }
 .search input::placeholder { color: inherit; }
 #msg:empty { display: none; }
 #clear, .ficon { color: var(--signal); }

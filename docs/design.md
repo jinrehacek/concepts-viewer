@@ -17,7 +17,7 @@ When the mark sits beside the word Penrelay, give the image an empty alt attribu
 | --- | --- | --- |
 | Red-orange | `#EE4330` | Icon background |
 | Cream | `#FFF8ED` | Stylus |
-| Ink | `#11141F` | Nib, headings and Blank canvas button |
+| Ink | `#11141F` | Nib and headings |
 | Deep red | `#B52D1D` | Action labels, focus rings and drop targets |
 | Paper | `#FFFEFA` | Button surfaces and drawing previews |
 | Warm grey | `#F4F3EF` | Page and launch background |
