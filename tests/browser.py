@@ -770,9 +770,17 @@ def gallery(browser, url):
     desktop.goto('/')
     card = desktop.locator('.note a').first.bounding_box()
     x, y = card['x'] + 40, card['y'] + 90
-    desktop.mouse.click(x, y, button='right')
+    desktop.mouse.move(x, y)
+    desktop.mouse.down(button='right')
     menu = desktop.get_by_role('menu').bounding_box()
     assert abs(menu['x'] - x) < 8 and abs(menu['y'] - y) < 8, menu
+    # It stays open after the button is released, and a slip onto an item doesn't choose it.
+    desktop.mouse.move(x + 14, y + 14)
+    desktop.mouse.up(button='right')
+    desktop.wait_for_timeout(200)
+    assert desktop.get_by_role('menu').is_visible() and not desktop.get_by_role('dialog').count()
+    desktop.get_by_role('menuitem', name='Rename').click()
+    desktop.get_by_role('dialog').wait_for()
     desktop.close()
     page.close()
 

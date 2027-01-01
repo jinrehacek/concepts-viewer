@@ -33,6 +33,11 @@ export function ContextMenuItem({
     <ContextMenuPrimitive.Item
       data-slot="context-menu-item"
       className={cn(row, variant === 'destructive' && 'text-destructive', className)}
+      onPointerUp={event => {
+        // The menu opens while the right button is still down. Letting go over an item, after a small slip of the
+        // hand, would choose it. macOS opens it on Ctrl-click, with the same problem.
+        if (event.button === 2 || event.ctrlKey) event.preventDefault();
+      }}
       {...props}
     />
   );
