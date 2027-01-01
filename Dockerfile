@@ -2,7 +2,7 @@
 
 # The browser code is TypeScript. esbuild compiles it here, so Node stays out of the runtime image.
 # Its output runs anywhere, so a multi-platform build does it once, on the builder's own platform.
-FROM --platform=$BUILDPLATFORM node:24-trixie-slim AS web
+FROM --platform=$BUILDPLATFORM node:26-trixie-slim AS web
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
