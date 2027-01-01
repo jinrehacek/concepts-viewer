@@ -35,9 +35,8 @@ body.over { outline: 3px dashed var(--signal); outline-offset: -6px; min-height:
 main { width: min(92%,1130px); margin: auto; padding: 6vh 0; }
 section { gap: 16px; margin-bottom: 32px; }
 h1 { margin: 0 auto 0 0; font-size: clamp(28px,4vw,48px); font-weight: 550; letter-spacing: -.04em; }
-.search { flex: none; gap: 6px; padding: 0 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
-.search input { padding: 0; height: 40px; min-width: 0; width: 150px; outline: 0; }
-.search:focus-within { outline: 3px solid var(--signal); outline-offset: 1px; }
+.search { flex: none; gap: 6px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.search input { padding: 10px 0; min-width: 0; width: 170px; }
 .search input::placeholder { color: inherit; }
 #msg:empty { display: none; }
 #clear, .ficon { color: var(--signal); }
