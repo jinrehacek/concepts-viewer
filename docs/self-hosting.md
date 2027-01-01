@@ -1,12 +1,25 @@
 # Self-hosting Penrelay
 
-Start with the [Docker Compose instructions](../README.md#run-locally). Compose binds the viewer
+Start with the [Docker Compose instructions](../README.md#run-locally). They bind the viewer
 to loopback. Keep that binding if you put an authenticated reverse proxy on the same host.
 Forward WebSocket connections as well as HTTP requests. Read [Security](../SECURITY.md) before sharing access.
 
-Set `VIEWER_PORT` to change the host port and `VIEWER_DATA` to change the host data directory.
-The container runs as UID 1000 with a read-only root filesystem. Create the data directory before
+The container runs as UID 1000 with a read-only root filesystem. To keep drawings in a folder instead of
+a volume, replace `data:/data` with `./data:/data` and remove the top-level `volumes`. Create the folder before
 starting Compose and make sure UID 1000 can write to it.
+
+## Image
+
+After its tests pass, every push to `main` publishes `ghcr.io/jinrehacek/penrelay` for amd64 and arm64.
+`latest` follows `main`. Each image is also tagged with its full commit hash. Use that tag to stay on one version.
+
+To build the image yourself, clone the repository. This uses the repository's `compose.yaml`:
+
+    mkdir -p data
+    printf 'HOME_LINK=\nSHOW_PALETTE=0\n' > .env
+    docker compose up -d --build
+
+There, `VIEWER_PORT` changes the host port and `VIEWER_DATA` changes the host data folder.
 
 ## Configuration
 
@@ -22,9 +35,9 @@ The server reads these environment variables:
 | `ALLOWED_HOSTS` | `*` | Comma-separated host names the server answers to |
 | `SECRET_KEY` | random per start | Unused today. Accounts or sessions would require a fixed key. |
 
-`compose.yaml` defaults `HOME_LINK` and `SHOW_PALETTE` to the maintainer's instance. That gives a footer link to the
-maintainer's server and a link to their colour legend. To turn both off, put this in a `.env` file next to
-`compose.yaml`:
+The repository's `compose.yaml` defaults `HOME_LINK` and `SHOW_PALETTE` to the maintainer's instance. That gives a
+footer link to the maintainer's server and a link to their colour legend. To turn both off, put this in a `.env`
+file next to it:
 
     HOME_LINK=
     SHOW_PALETTE=0
